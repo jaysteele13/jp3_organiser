@@ -270,6 +270,33 @@ export async function editAlbum(basePath, albumId, newName, newArtistName, newYe
 }
 
 /**
+ * Move songs into another existing album.
+ *
+ * Songs keep their IDs (playlists stay valid) and take the album's artist.
+ * A song is skipped when the album already has a song with that title.
+ *
+ * @param {string} basePath - The base library directory path
+ * @param {number[]} songIds - IDs of the songs to move
+ * @param {number} albumId - ID of the album to move them to
+ * @returns {Promise<{songsMoved: number, songsSkipped: number, albumName: string}>}
+ */
+export async function moveSongsToAlbum(basePath, songIds, albumId) {
+  return await invoke('move_songs_to_album', { basePath, songIds, albumId });
+}
+
+/**
+ * Move songs into an album given by name, creating the album (and artist) if needed.
+ *
+ * @param {string} basePath - The base library directory path
+ * @param {number[]} songIds - IDs of the songs to move
+ * @param {{name: string, artistName: string, year: number|null}} album - The album to create
+ * @returns {Promise<{songsMoved: number, songsSkipped: number, albumName: string}>}
+ */
+export async function moveSongsToNewAlbum(basePath, songIds, { name, artistName, year = null }) {
+  return await invoke('move_songs_to_new_album', { basePath, songIds, albumName: name, artistName, year });
+}
+
+/**
  * Edit an artist's metadata (name only).
  * 
  * This updates the artist's name. All songs and albums by this artist

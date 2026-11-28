@@ -1,11 +1,13 @@
 import { useState, useCallback } from 'react';
 import { useEntityModal } from './useEntityModal';
-import { deleteSongs, editSongMetadata } from '../services/libraryService';
+import { deleteSongs, editSongMetadata, moveSongsToAlbum, moveSongsToNewAlbum } from '../services/libraryService';
 import { invalidateLibraryCache } from './libraryCache';
+import { pluralize } from '../utils/pluralize';
 
 export function useSongActions(libraryPath, handleRefresh, toast) {
   const songDelete = useEntityModal();
   const songEdit = useEntityModal();
+  const songMove = useEntityModal();
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -87,9 +89,49 @@ export function useSongActions(libraryPath, handleRefresh, toast) {
     songEdit.close();
   }, [isSaving, songEdit]);
 
+  const handleMoveSongsRequest = useCallback(
+    (songs) => {
+      songMove.open(songs);
+    },
+    [songMove]
+  );
+
+  const handleConfirmMove = useCallback(
+    async (album) => {
+      if (!libraryPath || !songMove.item) return;
+
+      setIsSaving(true);
+      try {
+        const songIds = songMove.item.map((song) => song.id);
+        // An album picked from the list has an id; a new one has only the typed details
+        const { songsMoved, songsSkipped, albumName } = album.id === undefined
+          ? await moveSongsToNewAlbum(libraryPath, songIds, album)
+          : await moveSongsToAlbum(libraryPath, songIds, album.id);
+        invalidateLibraryCache(libraryPath);
+        songMove.close();
+        handleRefresh();
+
+        const skipped = songsSkipped ? ` (${songsSkipped} skipped: title already in album)` : '';
+        toast.showToast(`Moved ${pluralize(songsMoved, 'song')} to "${albumName}"${skipped}`, songsMoved ? 'success' : 'error');
+      } catch (err) {
+        console.error('Failed to move songs:', err);
+        toast.showToast('Failed to move songs', 'error');
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [libraryPath, songMove, handleRefresh, toast]
+  );
+
+  const handleCancelMove = useCallback(() => {
+    if (isSaving) return;
+    songMove.close();
+  }, [isSaving, songMove]);
+
   return {
     songDelete,
     songEdit,
+    songMove,
     isDeleting,
     isSaving,
     handleDeleteSongRequest,
@@ -99,6 +141,9 @@ export function useSongActions(libraryPath, handleRefresh, toast) {
     handleEditRequest,
     handleConfirmEdit,
     handleCancelEdit,
+    handleMoveSongsRequest,
+    handleConfirmMove,
+    handleCancelMove,
   };
 }
 

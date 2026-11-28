@@ -27,6 +27,7 @@ export default React.memo(function TabContent({
   onDeleteSong,
   onDeleteSongs,
   onEditSong,
+  onMoveSongs,
   onDeleteAlbum,
   onEditAlbum,
   onEditAlbumCover,
@@ -58,6 +59,7 @@ export default React.memo(function TabContent({
         onDeleteSong={onDeleteSong}
         onDeleteSongs={onDeleteSongs}
         onEditSong={onEditSong}
+        onMoveSongs={onMoveSongs}
         songFilter={songFilter}
         onClearFilter={onClearSongFilter}
       />

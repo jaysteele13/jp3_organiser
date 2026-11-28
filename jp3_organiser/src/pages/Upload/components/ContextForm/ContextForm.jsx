@@ -38,7 +38,7 @@ import styles from './ContextForm.module.css';
  * Input field with library autofill suggestions
  * Simplified version of MetadataForm's SuggestibleInput
  */
-function SuggestibleInput({ 
+export function SuggestibleInput({ 
   id, 
   name, 
   value, 

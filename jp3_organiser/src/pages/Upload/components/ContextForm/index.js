@@ -1,1 +1,1 @@
-export { default } from './ContextForm';
+export { default, SuggestibleInput } from './ContextForm';

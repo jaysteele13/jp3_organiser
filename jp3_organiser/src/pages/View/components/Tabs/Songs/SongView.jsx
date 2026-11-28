@@ -9,7 +9,7 @@
  * Supports external filtering via songFilter prop (one song, from Player links) and the "/" command bar query.
  * When a filter is active, shows only the filtered song with a clear button.
  * 
- * Supports multiselect mode for bulk "Add to playlist" and deletion via checkbox column.
+ * Supports multiselect mode for bulk "Add to playlist", "Move to album" and deletion via checkbox column.
  * Select mode is toggled via a button above the table.
  */
 
@@ -93,7 +93,7 @@ async function setStoredPage(page) {
   }
 }
 
-export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditSong, songFilter, onClearFilter }) {
+export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditSong, onMoveSongs, songFilter, onClearFilter }) {
   const navigate = useNavigate();
   const [textFilter] = useTextFilter();
 
@@ -228,6 +228,12 @@ export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditS
     }
   }, [selectedItems, onDeleteSongs, handleExitSelectMode]);
 
+  // Handle bulk move to another album
+  const handleMoveSelected = useCallback(() => {
+    onMoveSongs?.(selectedItems);
+    handleExitSelectMode();
+  }, [selectedItems, onMoveSongs, handleExitSelectMode]);
+
   // Handle select all checkbox toggle
   const handleSelectAllToggle = useCallback(() => {
     if (allSelected) {
@@ -248,10 +254,11 @@ export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditS
       items={[
         { label: 'Edit', onClick: () => onEditSong?.(song) },
         { label: 'Add to playlist', onClick: () => setPlaylistSongs([song]) },
+        { label: 'Move to album', onClick: () => onMoveSongs?.([song]) },
         { label: 'Delete', onClick: () => onDeleteSong?.(song), variant: 'danger' },
       ]}
     />
-  ), [onEditSong, onDeleteSong]);
+  ), [onEditSong, onDeleteSong, onMoveSongs]);
 
   const isEmpty = library.songs.length > 0;
 
@@ -304,6 +311,13 @@ export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditS
               onClick={() => setPlaylistSongs(selectedItems)}
             >
               Add to playlist
+            </button>
+            <button
+              type="button"
+              className={styles.selectionActionBtn}
+              onClick={handleMoveSelected}
+            >
+              Move to album
             </button>
             <button
               type="button"

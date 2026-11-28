@@ -9,10 +9,12 @@
 //! - Library compaction
 //! - Edit with playlist remapping
 //! - No duplicate albums (same artist and name)
+//! - No duplicate artists (same name in a different case)
+//! - Moving songs between albums
 
 use jp3_organiser_lib::commands::library::{
-    compact_library, delete_songs, edit_album, edit_song_metadata, get_library_stats, initialize_library,
-    load_library, save_to_library, FileToSave,
+    compact_library, delete_songs, edit_album, edit_artist, edit_song_metadata, get_library_stats, initialize_library,
+    load_library, move_songs_to_album, move_songs_to_new_album, save_to_library, FileToSave,
 };
 use jp3_organiser_lib::commands::playlist::{create_playlist, load_playlist};
 use jp3_organiser_lib::models::AudioMetadata;
@@ -733,4 +735,102 @@ fn test_edit_album_rejects_duplicate_name_for_same_artist() {
     let library = load_library(base_path).unwrap();
     let names: Vec<&str> = library.albums.iter().map(|album| album.name.as_str()).collect();
     assert_eq!(names, ["FIRST", "First", "Third"]);
+}
+
+// =============================================================================
+// Move Songs Between Albums Tests
+// =============================================================================
+
+#[test]
+fn test_move_songs_to_album() {
+    let (temp_dir, base_path) = setup_test_library();
+
+    let files = vec![
+        create_file_to_save(create_dummy_audio_file(&temp_dir, "a.mp3"), "drivers license", "Olivia", "drivers license", 2021, 1),
+        create_file_to_save(create_dummy_audio_file(&temp_dir, "b.mp3"), "good 4 u", "Olivia Rodrigo", "SOUR", 2021, 6),
+        create_file_to_save(create_dummy_audio_file(&temp_dir, "c.mp3"), "good 4 u", "Olivia", "Single", 2021, 1),
+    ];
+    save_to_library(base_path.clone(), files).unwrap();
+    let playlist_id = create_playlist(base_path.clone(), "Mix".into(), vec![0, 1]).unwrap().playlist_id;
+
+    // Song 2 is skipped: SOUR (album 1) already has a song with that title
+    let result = move_songs_to_album(base_path.clone(), vec![0, 2], 1).unwrap();
+    assert_eq!((result.songs_moved, result.songs_skipped), (1, 1));
+    assert_eq!(result.album_name, "SOUR");
+
+    // The moved song keeps its ID and file, and takes the album's artist
+    let library = load_library(base_path.clone()).unwrap();
+    let moved = library.songs.iter().find(|song| song.id == 0).unwrap();
+    assert_eq!(moved.album_name, "SOUR");
+    assert_eq!(moved.artist_name, "Olivia Rodrigo");
+    assert_eq!(load_playlist(base_path.clone(), playlist_id).unwrap().song_ids, vec![0, 1]);
+
+    // The emptied album is hidden, then removed from library.bin by compaction
+    let names: Vec<&str> = library.albums.iter().map(|album| album.name.as_str()).collect();
+    assert_eq!(names, ["SOUR", "Single"]);
+    assert_eq!(compact_library(base_path.clone()).unwrap().albums_removed, 1);
+    assert_eq!(load_library(base_path.clone()).unwrap().songs.len(), 3);
+
+    // Unknown songs or albums are rejected
+    assert!(move_songs_to_album(base_path.clone(), vec![99], 0).is_err());
+    assert!(move_songs_to_album(base_path, vec![0], 99).is_err());
+}
+
+#[test]
+fn test_move_songs_to_new_album() {
+    let (temp_dir, base_path) = setup_test_library();
+
+    let files = vec![
+        create_file_to_save(create_dummy_audio_file(&temp_dir, "a.mp3"), "drivers license", "Olivia", "drivers license", 2021, 1),
+        create_file_to_save(create_dummy_audio_file(&temp_dir, "b.mp3"), "deja vu", "Olivia", "deja vu", 2021, 1),
+    ];
+    save_to_library(base_path.clone(), files).unwrap();
+
+    // Creates both the album and the artist, with surrounding spaces ignored
+    let result = move_songs_to_new_album(
+        base_path.clone(), vec![0], " SOUR ".into(), "Olivia Rodrigo".into(), Some(2021),
+    ).unwrap();
+    assert_eq!((result.songs_moved, result.album_name.as_str()), (1, "SOUR"));
+
+    // The same artist and album name again reuses that album instead of adding a second
+    move_songs_to_new_album(base_path.clone(), vec![1], "sour".into(), "Olivia Rodrigo".into(), None).unwrap();
+
+    let library = load_library(base_path.clone()).unwrap();
+    assert_eq!(library.albums.len(), 1);
+    assert_eq!((library.albums[0].name.as_str(), library.albums[0].year), ("SOUR", 2021));
+    assert!(library.songs.iter().all(|song| song.album_name == "SOUR" && song.artist_name == "Olivia Rodrigo"));
+
+    assert!(move_songs_to_new_album(base_path, vec![0], " ".into(), "Olivia".into(), None).is_err());
+}
+
+// =============================================================================
+// Duplicate Artist Tests
+// =============================================================================
+
+#[test]
+fn test_artist_name_in_different_case_is_one_artist() {
+    let (temp_dir, base_path) = setup_test_library();
+
+    let files = vec![
+        create_file_to_save(create_dummy_audio_file(&temp_dir, "a.mp3"), "One", "tricot", "THE", 2013, 1),
+        create_file_to_save(create_dummy_audio_file(&temp_dir, "b.mp3"), "Two", " Tricot ", "the", 2013, 2),
+        create_file_to_save(create_dummy_audio_file(&temp_dir, "c.mp3"), "Three", "Other", "Album", 2020, 1),
+    ];
+    let result = save_to_library(base_path.clone(), files).unwrap();
+    assert_eq!((result.artists_added, result.albums_added), (2, 2));
+
+    // Moving to a new album and editing an album reuse the artist too
+    move_songs_to_new_album(base_path.clone(), vec![2], "New".into(), "TRICOT".into(), None).unwrap();
+    assert!(!edit_album(base_path.clone(), 0, "THE".into(), "Tricot".into(), None).unwrap().artist_created);
+
+    let library = load_library(base_path.clone()).unwrap();
+    assert_eq!(library.artists.len(), 1);
+    assert!(library.songs.iter().all(|song| song.artist_name == "tricot"));
+
+    // Renaming another artist to a taken name is rejected; fixing the case of your own is allowed
+    let other = vec![create_file_to_save(create_dummy_audio_file(&temp_dir, "d.mp3"), "Four", "Other", "Album", 2020, 2)];
+    save_to_library(base_path.clone(), other).unwrap();
+    assert!(edit_artist(base_path.clone(), 1, "TRICOT".into()).is_err());
+    assert!(edit_artist(base_path.clone(), 0, "Tricot".into()).is_ok());
+    assert_eq!(load_library(base_path).unwrap().artists[0].name, "Tricot");
 }

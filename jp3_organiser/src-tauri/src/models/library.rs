@@ -522,6 +522,18 @@ pub struct EditAlbumResult {
     pub new_name: String,
 }
 
+/// Result returned after moving songs into another album.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveSongsResult {
+    /// Number of songs moved into the album
+    pub songs_moved: u32,
+    /// Songs left where they were because the album already has that title
+    pub songs_skipped: u32,
+    /// Name of the album the songs were moved to
+    pub album_name: String,
+}
+
 /// Result returned after editing an artist's metadata.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

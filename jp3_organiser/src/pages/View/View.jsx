@@ -29,6 +29,7 @@ import TabSelector from './components/Tabs/TabSelector';
 import TabContent from './components/Tabs/TabContent';
 import DeleteConfirmModal from './components/DeleteConfirmModal';
 import EditSongModal from './components/EditSongModal';
+import MoveToAlbumModal from './components/MoveToAlbumModal';
 import EditAlbumModal from './components/EditAlbumModal';
 import EditArtistModal from './components/EditArtistModal';
 
@@ -76,6 +77,7 @@ export default function View() {
   const {
     songDelete,
     songEdit,
+    songMove,
     isDeleting: songIsDeleting,
     isSaving: songIsSaving,
     handleDeleteSongRequest,
@@ -85,6 +87,9 @@ export default function View() {
     handleEditRequest,
     handleConfirmEdit,
     handleCancelEdit,
+    handleMoveSongsRequest,
+    handleConfirmMove,
+    handleCancelMove,
   } = useSongActions(libraryPath, handleRefresh, toast);
 
   const {
@@ -261,6 +266,7 @@ export default function View() {
               onDeleteSong={handleDeleteSongRequest}
               onDeleteSongs={handleDeleteSongsRequest}
               onEditSong={handleEditRequest}
+              onMoveSongs={handleMoveSongsRequest}
               onDeleteAlbum={handleDeleteAlbumRequest}
               onEditAlbum={handleEditAlbumRequest}
               onEditAlbumCover={handleEditAlbumCoverRequest}
@@ -330,6 +336,16 @@ export default function View() {
           libraryPath={libraryPath}
           onSave={handleConfirmEdit}
           onCancel={handleCancelEdit}
+          isSaving={songIsSaving}
+        />
+      )}
+
+      {songMove.isOpen && songMove.item && (
+        <MoveToAlbumModal
+          songs={songMove.item}
+          library={library}
+          onConfirm={handleConfirmMove}
+          onCancel={handleCancelMove}
           isSaving={songIsSaving}
         />
       )}

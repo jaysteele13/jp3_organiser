@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::models::{
     song_flags, AlbumEntry, ArtistEntry, AudioMetadata, LibraryHeader, LibraryInfo, ParsedAlbum,
@@ -145,6 +145,11 @@ fn album_key(artist_id: u32, album_name: &str) -> String {
     format!("{}:{}", artist_id, album_name.trim().to_lowercase())
 }
 
+/// Key that identifies an artist: case and surrounding spaces are ignored ("tricot" = "Tricot ").
+fn artist_key(artist_name: &str) -> String {
+    artist_name.trim().to_lowercase()
+}
+
 /// Existing library data loaded from library.bin for incremental updates.
 struct ExistingLibraryData {
     string_table: StringTable,
@@ -208,7 +213,8 @@ fn load_existing_library_data(
             .get(raw.name_string_id as usize)
             .cloned()
             .unwrap_or_default();
-        artist_map.insert(name, id as u32);
+        // An older library may hold both spellings: new songs go to the first one
+        artist_map.entry(artist_key(&name)).or_insert(id as u32);
         artists.push(ArtistEntry {
             name_string_id: raw.name_string_id,
         });
@@ -366,13 +372,13 @@ pub fn save_to_library(
         let album_name = metadata.album.as_ref().ok_or("Missing album")?;
 
         // Get or create artist
-        let artist_id = if let Some(&id) = artist_map.get(artist_name) {
+        let artist_id = if let Some(&id) = artist_map.get(&artist_key(artist_name)) {
             id
         } else {
             let id = artists.len() as u32;
             let name_string_id = string_table.add(artist_name);
             artists.push(ArtistEntry { name_string_id });
-            artist_map.insert(artist_name.clone(), id);
+            artist_map.insert(artist_key(artist_name), id);
             id
         };
 
@@ -804,13 +810,13 @@ pub fn edit_song_metadata(
 
     // Get or create artist
     let artist_name = new_metadata.artist.as_ref().ok_or("Missing artist")?;
-    let artist_id = if let Some(&id) = artist_map.get(artist_name) {
+    let artist_id = if let Some(&id) = artist_map.get(&artist_key(artist_name)) {
         id
     } else {
         let id = artists.len() as u32;
         let name_string_id = string_table.add(artist_name);
         artists.push(ArtistEntry { name_string_id });
-        artist_map.insert(artist_name.clone(), id);
+        artist_map.insert(artist_key(artist_name), id);
         id
     };
 
@@ -1401,7 +1407,7 @@ pub fn edit_album(
 
     // Get or create the new artist
     let artist_created;
-    let new_artist_id = if let Some(&id) = artist_map.get(&new_artist_name) {
+    let new_artist_id = if let Some(&id) = artist_map.get(&artist_key(&new_artist_name)) {
         artist_created = false;
         id
     } else {
@@ -1409,7 +1415,7 @@ pub fn edit_album(
         let id = artists.len() as u32;
         let name_string_id = string_table.add(&new_artist_name);
         artists.push(ArtistEntry { name_string_id });
-        artist_map.insert(new_artist_name.clone(), id);
+        artist_map.insert(artist_key(&new_artist_name), id);
         id
     };
 
@@ -1471,6 +1477,135 @@ pub fn edit_album(
     })
 }
 
+/// Path to library.bin inside the library folder.
+fn library_bin_path(base_path: &str) -> PathBuf {
+    Path::new(base_path)
+        .join(JP3_DIR)
+        .join(METADATA_DIR)
+        .join(LIBRARY_BIN)
+}
+
+/// Re-point songs at an album (and the album's artist) in place, then write library.bin.
+///
+/// Song IDs do not change, so playlists stay valid. A song is skipped when the album
+/// already has that title.
+fn move_songs(
+    library_bin_path: &Path,
+    library: ExistingLibraryData,
+    song_ids: Vec<u32>,
+    album_id: u32,
+) -> Result<crate::models::MoveSongsResult, String> {
+    let mut songs = library.songs;
+
+    let album = library
+        .albums
+        .get(album_id as usize)
+        .ok_or_else(|| format!("Album with ID {} not found", album_id))?;
+    let album_name = library
+        .string_table
+        .get(album.name_string_id)
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+
+    let is_active = |song: &SongEntry| song.flags & song_flags::DELETED == 0;
+    let mut titles_in_album: HashSet<u32> = songs
+        .iter()
+        .filter(|song| song.album_id == album_id && is_active(song))
+        .map(|song| song.title_string_id)
+        .collect();
+
+    let mut songs_moved = 0u32;
+    let mut songs_skipped = 0u32;
+    for song_id in song_ids {
+        let song = songs
+            .get_mut(song_id as usize)
+            .filter(|song| is_active(song))
+            .ok_or_else(|| format!("Song {} not found", song_id))?;
+
+        if !titles_in_album.insert(song.title_string_id) {
+            songs_skipped += 1;
+            continue;
+        }
+        song.album_id = album_id;
+        song.artist_id = album.artist_id;
+        songs_moved += 1;
+    }
+
+    if songs_moved > 0 {
+        write_library_bin(
+            library_bin_path,
+            &library.string_table,
+            &library.artists,
+            &library.albums,
+            &songs,
+        )?;
+    }
+
+    Ok(crate::models::MoveSongsResult {
+        songs_moved,
+        songs_skipped,
+        album_name,
+    })
+}
+
+/// Move songs into another existing album.
+///
+/// An album left with no songs is hidden by `load_library` and removed by `compact_library`.
+#[tauri::command]
+pub fn move_songs_to_album(
+    base_path: String,
+    song_ids: Vec<u32>,
+    album_id: u32,
+) -> Result<crate::models::MoveSongsResult, String> {
+    let path = library_bin_path(&base_path);
+    let library = load_existing_library_data(&path)?.ok_or("Library not found")?;
+    move_songs(&path, library, song_ids, album_id)
+}
+
+/// Move songs into an album given by name, creating the album (and artist) if needed.
+///
+/// If the artist already has an album with that name, the songs go into it.
+#[tauri::command]
+pub fn move_songs_to_new_album(
+    base_path: String,
+    song_ids: Vec<u32>,
+    album_name: String,
+    artist_name: String,
+    year: Option<u16>,
+) -> Result<crate::models::MoveSongsResult, String> {
+    let (album_name, artist_name) = (album_name.trim(), artist_name.trim());
+    if album_name.is_empty() || artist_name.is_empty() {
+        return Err("Album and artist names are required".to_string());
+    }
+
+    let path = library_bin_path(&base_path);
+    let mut library = load_existing_library_data(&path)?.ok_or("Library not found")?;
+
+    let artist_id = match library.artist_map.get(&artist_key(artist_name)) {
+        Some(&id) => id,
+        None => {
+            let name_string_id = library.string_table.add(artist_name);
+            library.artists.push(ArtistEntry { name_string_id });
+            library.artists.len() as u32 - 1
+        }
+    };
+
+    let album_id = match library.album_map.get(&album_key(artist_id, album_name)) {
+        Some(&id) => id,
+        None => {
+            let name_string_id = library.string_table.add(album_name);
+            library.albums.push(AlbumEntry {
+                name_string_id,
+                artist_id,
+                year: year.unwrap_or(0),
+            });
+            library.albums.len() as u32 - 1
+        }
+    };
+
+    move_songs(&path, library, song_ids, album_id)
+}
+
 /// Edit an artist's metadata (name only).
 ///
 /// This updates the artist's name in the string table.
@@ -1514,7 +1649,7 @@ pub fn edit_artist(
         .unwrap_or_default();
 
     // Check if new name already exists (would cause a conflict)
-    if let Some(&existing_id) = artist_map.get(&new_name) {
+    if let Some(&existing_id) = artist_map.get(&artist_key(&new_name)) {
         if existing_id != artist_id {
             return Err(format!(
                 "An artist named '{}' already exists. Cannot rename.",
@@ -1524,8 +1659,8 @@ pub fn edit_artist(
     }
 
     // Update the artist map
-    artist_map.remove(&old_name);
-    artist_map.insert(new_name.clone(), artist_id);
+    artist_map.remove(&artist_key(&old_name));
+    artist_map.insert(artist_key(&new_name), artist_id);
 
     // Update the artist entry with new name
     let new_name_string_id = string_table.add(&new_name);
