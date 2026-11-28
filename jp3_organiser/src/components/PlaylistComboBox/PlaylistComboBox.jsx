@@ -13,6 +13,7 @@
  * @param {Object|null} props.selectedPlaylist - Currently selected playlist or null
  * @param {function} props.onSelect - Called with playlist object when selected
  * @param {string} props.placeholder - Placeholder text (default: "Search playlists...")
+ * @param {string} props.noun - What the items are called in status text (default: "playlists")
  * @param {boolean} props.disabled - If true, combobox is disabled
  * @param {boolean} props.isLoading - If true, shows loading state
  */
@@ -25,6 +26,7 @@ export default function PlaylistComboBox({
   selectedPlaylist = null,
   onSelect,
   placeholder = 'Search playlists...',
+  noun = 'playlists',
   disabled = false,
   isLoading = false,
 }) {
@@ -192,12 +194,12 @@ export default function PlaylistComboBox({
       {isOpen && (
         <ul className={styles.dropdown} ref={listRef}>
           {isLoading ? (
-            <li className={styles.loadingItem}>Loading playlists...</li>
+            <li className={styles.loadingItem}>Loading {noun}...</li>
           ) : filteredPlaylists.length === 0 ? (
             <li className={styles.emptyItem}>
               {playlists.length === 0 
-                ? 'No playlists available' 
-                : 'No matching playlists'}
+                ? `No ${noun} available`
+                : `No matching ${noun}`}
             </li>
           ) : (
             filteredPlaylists.map((playlist, index) => (

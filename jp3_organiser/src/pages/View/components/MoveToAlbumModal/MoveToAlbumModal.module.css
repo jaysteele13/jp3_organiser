@@ -1,0 +1,50 @@
+/* Make room only while the dropdown list is open, so the closed popup stays compact */
+.picker:has(ul) {
+  min-height: 250px;
+}
+
+.modes {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.modeBtn {
+  flex: 1;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--primary);
+  background-color: transparent;
+  color: var(--primary);
+  font-size: 0.85rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.modeBtnActive {
+  background-color: var(--primary);
+  color: var(--sketch-bg);
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+/* Matches the Upload page's autocomplete input used for the artist */
+.input {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--primary);
+  background-color: transparent;
+  color: var(--primary);
+  font-size: 0.9rem;
+}
+
+.input::placeholder {
+  color: var(--primary);
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--tertiary);
+}
