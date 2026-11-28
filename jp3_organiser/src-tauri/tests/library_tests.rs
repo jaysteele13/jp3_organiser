@@ -285,9 +285,87 @@ fn test_delete_nonexistent_song() {
     assert_eq!(delete_result.not_found.len(), 3, "Should have 3 not_found");
 }
 
+#[test]
+fn test_upload_after_delete_does_not_overwrite_existing_audio() {
+    let (temp_dir, base_path) = setup_test_library();
+    let music_path = temp_dir.path().join("jp3/music");
+
+    let files = ["one.mp3", "two.mp3", "three.mp3"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let file = create_dummy_audio_file(&temp_dir, name);
+            create_file_to_save(file, name, "Artist", "Album", 2020, i as u32 + 1)
+        })
+        .collect();
+    save_to_library(base_path.clone(), files).unwrap();
+    let third_before = std::fs::read(music_path.join("00/003.mp3")).unwrap();
+
+    // Deleting the first song leaves 2 files; the next upload must not become 003.mp3
+    delete_songs(base_path.clone(), vec![0]).unwrap();
+    let file4 = create_dummy_audio_file(&temp_dir, "four.mp3");
+    save_to_library(
+        base_path.clone(),
+        vec![create_file_to_save(file4, "four.mp3", "Artist", "Album", 2020, 4)],
+    )
+    .unwrap();
+
+    let library = load_library(base_path).unwrap();
+    let fourth = library.songs.iter().find(|s| s.title == "four.mp3").unwrap();
+    assert_eq!(fourth.path, "00/004.mp3", "New song should get a new file name");
+    assert_eq!(
+        std::fs::read(music_path.join("00/003.mp3")).unwrap(),
+        third_before,
+        "Existing song's audio should be unchanged"
+    );
+}
+
+#[test]
+fn test_deleting_a_deleted_song_again_keeps_reused_file() {
+    let (temp_dir, base_path) = setup_test_library();
+
+    let file1 = create_dummy_audio_file(&temp_dir, "one.mp3");
+    save_to_library(
+        base_path.clone(),
+        vec![create_file_to_save(file1, "One", "Artist", "Album", 2020, 1)],
+    )
+    .unwrap();
+    delete_songs(base_path.clone(), vec![0]).unwrap();
+
+    // The bucket is empty again, so the new song reuses 00/001.mp3
+    let file2 = create_dummy_audio_file(&temp_dir, "two.mp3");
+    save_to_library(
+        base_path.clone(),
+        vec![create_file_to_save(file2, "Two", "Artist", "Album", 2020, 2)],
+    )
+    .unwrap();
+
+    let result = delete_songs(base_path, vec![0]).unwrap();
+    assert_eq!(result.songs_deleted, 0, "Already deleted song is skipped");
+    assert_eq!(result.files_deleted, 0, "No audio file should be removed");
+    assert!(temp_dir.path().join("jp3/music/00/001.mp3").exists());
+}
+
 // =============================================================================
 // Edit Metadata Tests
 // =============================================================================
+
+#[test]
+fn test_edit_deleted_song_is_rejected() {
+    let (temp_dir, base_path) = setup_test_library();
+
+    let file = create_dummy_audio_file(&temp_dir, "one.mp3");
+    let song = create_file_to_save(file, "One", "Artist", "Album", 2020, 1);
+    let metadata = song.metadata.clone();
+    save_to_library(base_path.clone(), vec![song]).unwrap();
+    delete_songs(base_path.clone(), vec![0]).unwrap();
+
+    assert!(edit_song_metadata(base_path.clone(), 0, metadata).is_err());
+    assert!(
+        load_library(base_path).unwrap().songs.is_empty(),
+        "Editing a deleted song must not bring it back"
+    );
+}
 
 #[test]
 fn test_edit_song_metadata() {
