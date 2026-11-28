@@ -181,10 +181,11 @@ export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditS
     isSelected,
   } = useMultiSelect(displaySongs);
 
-  // Clear selection when filter changes or select mode is disabled
+  // Clear selection when the filter changes or the library reloads
+  // (song IDs are renumbered by compaction, so an old selection could point at other songs)
   useEffect(() => {
     deselectAll();
-  }, [songFilter, textFilter, deselectAll]);
+  }, [songFilter, textFilter, library.songs, deselectAll]);
 
   // Exit select mode handler - clears selection and disables mode
   const handleExitSelectMode = useCallback(() => {

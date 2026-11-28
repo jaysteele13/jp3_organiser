@@ -343,8 +343,8 @@ pub fn save_to_library(
     let existing_artist_count = artists.len() as u32;
     let existing_album_count = albums.len() as u32;
 
-    // Find current bucket and file count
-    let (mut current_bucket, mut files_in_bucket) = get_current_bucket(&music_path)?;
+    // Find current bucket and the highest file number used in it
+    let (mut current_bucket, mut last_file_number) = get_current_bucket(&music_path)?;
 
     let mut files_saved = 0u32;
     let mut duplicates_skipped = 0u32;
@@ -415,9 +415,9 @@ pub fn save_to_library(
         }
 
         // Check if we need a new bucket
-        if files_in_bucket >= MAX_FILES_PER_BUCKET {
+        if last_file_number >= MAX_FILES_PER_BUCKET {
             current_bucket += 1;
-            files_in_bucket = 0;
+            last_file_number = 0;
             let new_bucket_path = music_path.join(format!("{:02}", current_bucket));
             fs::create_dir_all(&new_bucket_path)
                 .map_err(|e| format!("Failed to create bucket {:02}: {}", current_bucket, e))?;
@@ -431,12 +431,20 @@ pub fn save_to_library(
             .to_lowercase();
 
         // Generate sequential filename: 001.mp3, 002.mp3, etc.
-        let new_filename = format!("{:03}.{}", files_in_bucket + 1, extension);
+        let new_filename = format!("{:03}.{}", last_file_number + 1, extension);
         let relative_path = format!("{:02}/{}", current_bucket, new_filename);
         let dest_path = music_path.join(&relative_path);
 
-        // Copy file with new name
-        fs::copy(source, &dest_path)
+        // Copy file with new name. create_new fails if the file already exists,
+        // so another song's audio can never be overwritten.
+        fs::File::open(source)
+            .and_then(|mut src| {
+                let mut dest = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&dest_path)?;
+                std::io::copy(&mut src, &mut dest)
+            })
             .map_err(|e| format!("Failed to copy to {}: {}", relative_path, e))?;
 
         // Add song entry
@@ -461,7 +469,7 @@ pub fn save_to_library(
 
         saved_song_ids.push(new_song_id);
         saved_album_ids.push(album_id);
-        files_in_bucket += 1;
+        last_file_number += 1;
         files_saved += 1;
     }
 
@@ -574,6 +582,12 @@ pub fn delete_songs(
         // Calculate song entry offset
         let song_offset =
             header.song_table_offset as usize + (song_id as usize * SongEntry::SIZE as usize);
+
+        // Skip songs that are already deleted: their path may now belong to another song
+        if data[song_offset + 20] & song_flags::DELETED != 0 {
+            not_found.push(song_id);
+            continue;
+        }
 
         // Read the path_string_id (bytes 12-16 of the song entry)
         let path_string_id = u32::from_le_bytes(
@@ -729,6 +743,11 @@ pub fn edit_song_metadata(
     // Get the old song entry to preserve its path
     let song_offset =
         header.song_table_offset as usize + (song_id as usize * SongEntry::SIZE as usize);
+
+    // A deleted song's path may now belong to another song, so it must not be reused
+    if data[song_offset + 20] & song_flags::DELETED != 0 {
+        return Err(format!("Song {} not found", song_id));
+    }
     let old_path_string_id = u32::from_le_bytes(
         data[song_offset + 12..song_offset + 16]
             .try_into()
@@ -1533,7 +1552,10 @@ pub fn edit_artist(
     })
 }
 
-/// Get the current bucket index and file count.
+/// Get the current bucket index and the highest file number used in it.
+///
+/// The highest number (not the file count) is returned so that a deleted file
+/// never causes the next upload to reuse the name of a file that still exists.
 fn get_current_bucket(music_path: &Path) -> Result<(u32, usize), String> {
     if !music_path.exists() {
         return Ok((0, 0));
@@ -1553,17 +1575,19 @@ fn get_current_bucket(music_path: &Path) -> Result<(u32, usize), String> {
         }
     }
 
-    // Count files in the current bucket
+    // Find the highest numbered file (e.g. "003.mp3" -> 3) in the current bucket
     let bucket_path = music_path.join(format!("{:02}", max_bucket));
-    let file_count = if bucket_path.exists() {
-        fs::read_dir(&bucket_path)
-            .map(|entries| entries.flatten().filter(|e| e.path().is_file()).count())
-            .unwrap_or(0)
-    } else {
-        0
-    };
+    let last_file_number = fs::read_dir(&bucket_path)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| e.path().file_stem()?.to_str()?.parse::<usize>().ok())
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
 
-    Ok((max_bucket, file_count))
+    Ok((max_bucket, last_file_number))
 }
 
 /// Load and parse library.bin from the jp3 folder.

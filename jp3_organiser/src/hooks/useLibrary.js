@@ -10,7 +10,10 @@ export function useLibrary(libraryPath) {
 
   const fetchLibrary = useCallback(async (force = false) => {
     if (!libraryPath) return;
-    if (!force) {
+    if (force) {
+      // Song IDs can change (e.g. after compaction), so a forced refresh must re-read from disk
+      invalidateLibraryCache(libraryPath);
+    } else {
       const cached = getCachedLibrary(libraryPath);
       // Only reuse a complete library: the cache briefly holds one whose playlists are still loading
       if (cached?.playlists) {
