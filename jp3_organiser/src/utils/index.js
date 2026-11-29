@@ -6,4 +6,5 @@ export { COMMANDS, parseCommand, switchCommand, suggestCommand, suggestKey, sugg
 export { filterSongsByText } from './songFilter';
 export { addToHistory } from './commandHistory';
 export { isInputElement } from './dom';
+export { DuplicateKind, findBatchDuplicate, groupMatches, matchedSongIds } from './duplicateMatches';
 export { findMatches, findBestMatch, extractLibraryEntries, extractAlbumsWithMetadata, findAlbumMatches } from './fuzzyMatch';

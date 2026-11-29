@@ -12,6 +12,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { findBatchDuplicate } from '../utils/duplicateMatches';
 
 /**
  * Metadata extraction status for a tracked file.
@@ -50,55 +51,105 @@ export async function processSingleAudioFile(filePath) {
 }
 
 /**
+ * Fingerprint one file (local, no network) and check it against the library.
+ *
+ * @param {string} filePath - Absolute file path
+ * @param {string} basePath - The base library directory path
+ * @returns {Promise<TrackedAudioFile>} File with `fingerprint`, and `duplicate`
+ *   set when a library song has the same fingerprint
+ */
+export async function fingerprintAudioFile(filePath, basePath) {
+  return await invoke('fingerprint_audio_file', { filePath, basePath });
+}
+
+/**
+ * Look up a fingerprinted file in AcoustID and fill in its metadata.
+ *
+ * @param {TrackedAudioFile} file - File returned by fingerprintAudioFile
+ * @returns {Promise<TrackedAudioFile>} File with metadata
+ */
+export async function lookupAudioMetadata(file) {
+  return await invoke('lookup_audio_metadata', { file });
+}
+
+/**
+ * Fingerprint library songs that have no stored fingerprint yet (no network).
+ *
+ * @param {string} basePath - The base library directory path
+ * @param {number} skip - Songs that already failed in earlier calls
+ * @param {number} limit - Most songs to attempt in this call
+ * @returns {Promise<{fingerprinted: number, failed: number, remaining: number}>}
+ */
+export async function backfillFingerprints(basePath, skip, limit) {
+  return await invoke('backfill_fingerprints', { basePath, skip, limit });
+}
+
+/**
+ * List supported audio files in a folder and all of its subfolders.
+ *
+ * @param {string} dir - Absolute folder path
+ * @returns {Promise<string[]>} Absolute file paths, sorted
+ */
+export async function listAudioFiles(dir) {
+  return await invoke('list_audio_files', { dir });
+}
+
+/**
  * Process multiple audio files incrementally with rate limiting.
- * 
- * Calls the backend for each file with a delay between calls to
- * respect API rate limits. Files are yielded as they complete.
- * 
+ *
+ * Each file is fingerprinted first. A file whose fingerprint is already in the
+ * library, or was seen earlier in this batch, is reported through
+ * onFileMatched and is NOT looked up in AcoustID. Only new files are looked
+ * up, with a delay between lookups to respect the API rate limit.
+ *
  * @param {string[]} filePaths - Array of absolute file paths
+ * @param {string} basePath - The base library directory path
  * @param {Object} callbacks - Callback functions
- * @param {function(TrackedAudioFile, number, number): void} callbacks.onFileProcessed 
- *   Called when each file completes: (file, currentIndex, totalFiles)
+ * @param {function(TrackedAudioFile, number, number): void} callbacks.onFileProcessed
+ *   Called when a new file completes: (file, currentIndex, totalFiles)
+ * @param {function(TrackedAudioFile, number, number): void} callbacks.onFileMatched
+ *   Called when a file matches an existing song: (file, currentIndex, totalFiles)
  * @param {function(Error, string, number, number): void} [callbacks.onFileError]
  *   Called when a file fails: (error, filePath, currentIndex, totalFiles)
  * @param {function(): boolean} [callbacks.shouldCancel]
  *   Return true to cancel remaining files
- * @returns {Promise<TrackedAudioFile[]>} All successfully processed files
+ * @returns {Promise<void>}
  */
-export async function processAudioFilesIncremental(filePaths, callbacks) {
-  const { onFileProcessed, onFileError, shouldCancel } = callbacks;
-  const processedFiles = [];
+export async function processAudioFilesIncremental(filePaths, basePath, callbacks) {
+  const { onFileProcessed, onFileMatched, onFileError, shouldCancel } = callbacks;
   const totalFiles = filePaths.length;
+  const seenInBatch = new Map();
+  let hasLookedUp = false;
 
   for (let i = 0; i < filePaths.length; i++) {
-    // Check for cancellation
     if (shouldCancel && shouldCancel()) {
       break;
-    }
-
-    // Rate limiting: wait before each call except the first
-    if (i > 0) {
-      await sleep(API_RATE_LIMIT_DELAY);
     }
 
     const filePath = filePaths[i];
 
     try {
-      const file = await processSingleAudioFile(filePath);
-      
-      // DEBUG: Log the metadata including releaseMbid
-      console.log(`[audioService] Processed file: ${file.fileName}`);
-      console.log(`[audioService]   Title: ${file.metadata?.title}`);
-      console.log(`[audioService]   Artist: ${file.metadata?.artist}`);
-      console.log(`[audioService]   Album: ${file.metadata?.album}`);
-      console.log(`[audioService]   releaseMbid: ${file.metadata?.releaseMbid || 'NOT SET'}`);
-      console.log(`[audioService]   artistMbid: ${file.metadata?.artistMbid || 'NOT SET'}`);
-      
-      processedFiles.push(file);
-      
-      if (onFileProcessed) {
-        onFileProcessed(file, i, totalFiles);
+      const file = await fingerprintAudioFile(filePath, basePath);
+      const duplicate = file.duplicate || findBatchDuplicate(seenInBatch, file);
+
+      if (duplicate) {
+        onFileMatched({ ...file, duplicate }, i, totalFiles);
+        continue;
       }
+
+      // A file that failed to fingerprint has nothing to look up
+      if (!file.fingerprint) {
+        onFileProcessed(file, i, totalFiles);
+        continue;
+      }
+
+      // Rate limiting: wait between AcoustID lookups only
+      if (hasLookedUp) {
+        await sleep(API_RATE_LIMIT_DELAY);
+      }
+      hasLookedUp = true;
+
+      onFileProcessed(await lookupAudioMetadata(file), i, totalFiles);
     } catch (error) {
       if (onFileError) {
         onFileError(error, filePath, i, totalFiles);
@@ -106,8 +157,6 @@ export async function processAudioFilesIncremental(filePaths, callbacks) {
       // Continue processing remaining files even if one fails
     }
   }
-
-  return processedFiles;
 }
 
 /**

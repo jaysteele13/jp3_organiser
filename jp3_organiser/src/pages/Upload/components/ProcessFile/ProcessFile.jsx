@@ -10,9 +10,15 @@
  * - Automated: Has metadata from ID3/fingerprint, awaiting review
  * - Incomplete: Missing required fields
  * - Error: Failed to process
+ * - Retrieval (Playlist modes): Already in the library, joins the playlist from there
  * 
+ * Files whose audio is already in the library are shown by DuplicateSummary instead.
+ *
  * @param {Object} props
+ * @param {string} props.libraryPath - The configured library directory path
  * @param {function} props.onStartReview - Called when user wants to start review
+ * @param {function} props.onConfirmAll - Called when user confirms every complete file at once
+ * @param {function} props.onContinueToSave - Go to the save screen with only matched library songs
  */
 
 import React, { useMemo } from 'react';
@@ -20,9 +26,10 @@ import { useFileProcessor } from './hooks';
 import { FileStats, StatusBadge } from '../UploadFile/components';
 import { MetadataStatus } from '../../../../services';
 import { useUploadCache } from '../../../../hooks';
-import { UPLOAD_MODE } from '../../../../utils';
+import { UPLOAD_MODE, groupMatches } from '../../../../utils';
 import styles from './ProcessFile.module.css';
 import ModeImage from '../UploadModeSelector/ModeImage';
+import DuplicateSummary from '../DuplicateSummary';
 import { REVIEW_IMAGES } from '../../../../utils/enums';
 
 import { useState } from 'react';
@@ -34,7 +41,7 @@ import { useState } from 'react';
  */
 function formatProgress(progress) {
   if (progress.total === 0) return 'Processing...';
-  return `Processing ${progress.current}/${progress.total}...`;
+  return `${progress.label || 'Processing'} ${progress.current}/${progress.total}...`;
 }
 
 /**
@@ -79,7 +86,7 @@ function FileSection({ title, files, className }) {
   );
 }
 
-export default function ProcessFile({ onStartReview }) {
+export default function ProcessFile({ libraryPath, onStartReview, onConfirmAll, onContinueToSave }) {
   const cache = useUploadCache();
   const {
     trackedFiles,
@@ -89,9 +96,11 @@ export default function ProcessFile({ onStartReview }) {
     stats,
     isProcessingComplete,
     selectFiles,
+    selectFolder,
+    addAnyway,
     cancelProcessing,
     clearFiles,
-  } = useFileProcessor();
+  } = useFileProcessor(libraryPath);
 
   // Get upload mode and context from cache
   const { uploadMode, uploadContext } = cache;
@@ -143,6 +152,19 @@ export default function ProcessFile({ onStartReview }) {
 
     return { confirmed, automated, incomplete, errors };
   }, [trackedFiles]);
+
+  // Playlist modes: library songs the selection matched, shown as rows like any other file
+  const retrievalFiles = useMemo(() => {
+    if (uploadMode !== UPLOAD_MODE.PLAYLIST) return [];
+    return groupMatches(cache.matchedFiles).exact
+      .filter(file => file.duplicate.songId !== null)
+      .map(file => ({
+        trackingId: file.trackingId,
+        fileName: file.fileName,
+        metadata: file.duplicate,
+        metadataStatus: 'retrieval',
+      }));
+  }, [uploadMode, cache.matchedFiles]);
 
   // Handle file selection
   const handleSelectFiles = async () => {
@@ -198,13 +220,21 @@ export default function ProcessFile({ onStartReview }) {
 
       {/* Action buttons */}
       <div className={styles.actions}>
-        {/* Select button - only when no files */}
+        {/* Select buttons - only when no files */}
         {showSelectButton && (
-          <button 
-            className={styles.selectButton} 
-            onClick={handleSelectFiles}
-          >
-            Select Audio Files
+          <div className={styles.selectRow}>
+            <button className={styles.selectButton} onClick={handleSelectFiles}>
+              Select Audio Files
+            </button>
+            <button className={styles.selectButton} onClick={selectFolder}>
+              Select Music Folder
+            </button>
+          </div>
+        )}
+
+        {showReviewPrompt && stats.automated > 0 && (
+          <button className={styles.selectButton} onClick={onConfirmAll}>
+            Confirm all ({stats.automated})
           </button>
         )}
 
@@ -263,8 +293,14 @@ export default function ProcessFile({ onStartReview }) {
       {/* Error message */}
       {error && <div className={styles.error}>{error}</div>}
 
+      <DuplicateSummary
+        isProcessing={isProcessing}
+        onAddAnyway={addAnyway}
+        onContinue={onContinueToSave}
+      />
+
       {/* File list section */}
-      {hasFiles && (
+      {(hasFiles || retrievalFiles.length > 0) && (
         <div className={styles.fileListContainer}>
  
 
@@ -284,6 +320,11 @@ export default function ProcessFile({ onStartReview }) {
               title="" 
               files={groupedFiles.incomplete} 
               className={styles.sectionIncomplete}
+            />
+            <FileSection 
+              title="" 
+              files={retrievalFiles} 
+              className={styles.sectionRetrieval}
             />
             <FileSection 
               title="Errors" 

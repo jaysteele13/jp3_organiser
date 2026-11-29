@@ -63,6 +63,7 @@
   --automated-status: #548478;
   --incomplete-status: #FFEE8C;
   --incomplete-status-text: #a08800;
+  --retrieval-status: #4A7FA5;
 
   /* Layout */
   --player-bar-height: 80px;

@@ -1,0 +1,70 @@
+.summary {
+  /* Side margin lines the box up with the file rows below (list padding 1rem + section padding 0.75rem) */
+  margin: 1rem 1.75rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px dashed var(--primary);
+}
+
+.count {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.title {
+  margin: 0.75rem 0 0.5rem 0;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.5rem 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.4rem 0;
+}
+
+.info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fileName {
+  font-size: 0.9rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.match {
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
+.action {
+  flex-shrink: 0;
+  padding: 0.4rem 0.9rem;
+  background-color: transparent;
+  border: 1px solid var(--primary);
+  color: var(--primary);
+}
+
+.action:hover {
+  background-color: var(--primary);
+  color: var(--sketch-bg);
+}
+
+.action:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}

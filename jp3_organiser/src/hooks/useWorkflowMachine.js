@@ -39,6 +39,8 @@ export const WorkflowAction = {
 const transitions = {
   [UploadStage.PROCESS]: {
     [WorkflowAction.START_REVIEW]: UploadStage.REVIEW,
+    // "Confirm all" goes straight to the save screen
+    [WorkflowAction.COMPLETE_REVIEW]: UploadStage.READY_TO_SAVE,
   },
   [UploadStage.REVIEW]: {
     [WorkflowAction.EXIT_REVIEW]: UploadStage.PROCESS,

@@ -49,12 +49,18 @@ fn splash_screen(app: AppHandle) -> Result<(), String> {
 
 use commands::{
     // Audio commands
+    backfill_fingerprints,
+    fingerprint_audio_file,
+    list_audio_files,
+    lookup_audio_metadata,
     process_audio_files,
     process_single_audio_file,
     // Config commands
     clear_library_path,
     get_library_path,
+    get_scan_default_path,
     set_library_path,
+    set_scan_default_path,
     // Cover art commands
     clear_cover_cache,
     fetch_album_cover,
@@ -111,10 +117,16 @@ pub fn run() {
             // Audio commands
             process_audio_files,
             process_single_audio_file,
+            fingerprint_audio_file,
+            lookup_audio_metadata,
+            backfill_fingerprints,
+            list_audio_files,
             // Config commands
             get_library_path,
             set_library_path,
             clear_library_path,
+            get_scan_default_path,
+            set_scan_default_path,
             // Cover art commands
             clear_cover_cache,
             fetch_album_cover,

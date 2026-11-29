@@ -246,6 +246,8 @@ pub fn delete_playlist_by_name(
 pub struct FileToSaveWithPlaylist {
     pub source_path: String,
     pub metadata: AudioMetadata,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
 }
 
 /// Save audio files to the library AND create a playlist with them.
@@ -255,11 +257,13 @@ pub struct FileToSaveWithPlaylist {
 /// 2. Then creates a playlist with the song IDs
 ///
 /// Songs that already exist in the library are detected and their IDs are reused.
+/// `existing_song_ids` are library songs to include as well (no audio is copied for them).
 #[tauri::command]
 pub fn save_to_playlist(
     base_path: String,
     playlist_name: String,
     files: Vec<FileToSaveWithPlaylist>,
+    existing_song_ids: Option<Vec<u32>>,
 ) -> Result<SaveToPlaylistResult, String> {
     // Convert to FileToSave format for the existing save_to_library function
     let files_to_save: Vec<crate::commands::library::FileToSave> = files
@@ -267,6 +271,7 @@ pub fn save_to_playlist(
         .map(|f| crate::commands::library::FileToSave {
             source_path: f.source_path,
             metadata: f.metadata,
+            fingerprint: f.fingerprint,
         })
         .collect();
 
@@ -305,6 +310,13 @@ pub fn save_to_playlist(
             if let Some(&song_id) = song_lookup.get(&key) {
                 playlist_song_ids.push(song_id);
             }
+        }
+    }
+
+    // Library songs the uploaded files matched by fingerprint join the playlist without being copied
+    for song_id in existing_song_ids.unwrap_or_default() {
+        if !playlist_song_ids.contains(&song_id) {
+            playlist_song_ids.push(song_id);
         }
     }
 

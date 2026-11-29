@@ -16,8 +16,11 @@ use jp3_organiser_lib::commands::library::{
     compact_library, delete_songs, edit_album, edit_artist, edit_song_metadata, get_library_stats, initialize_library,
     load_library, move_songs_to_album, move_songs_to_new_album, save_to_library, FileToSave,
 };
-use jp3_organiser_lib::commands::playlist::{create_playlist, load_playlist};
-use jp3_organiser_lib::models::AudioMetadata;
+use jp3_organiser_lib::commands::audio::{backfill_fingerprints, find_duplicate, list_audio_files};
+use jp3_organiser_lib::commands::playlist::{
+    create_playlist, load_playlist, save_to_playlist, FileToSaveWithPlaylist,
+};
+use jp3_organiser_lib::models::{AudioMetadata, DuplicateKind};
 
 /// Helper to create a test environment with initialized library.
 fn setup_test_library() -> (tempfile::TempDir, String) {
@@ -55,7 +58,13 @@ fn create_file_to_save(
             release_mbid: None,
             artist_mbid: None,
         },
+        fingerprint: None,
     }
+}
+
+fn with_fingerprint(mut file: FileToSave, fingerprint: &str) -> FileToSave {
+    file.fingerprint = Some(fingerprint.to_string());
+    file
 }
 
 // =============================================================================
@@ -833,4 +842,156 @@ fn test_artist_name_in_different_case_is_one_artist() {
     assert!(edit_artist(base_path.clone(), 1, "TRICOT".into()).is_err());
     assert!(edit_artist(base_path.clone(), 0, "Tricot".into()).is_ok());
     assert_eq!(load_library(base_path).unwrap().artists[0].name, "Tricot");
+}
+
+// =============================================================================
+// Fingerprint Duplicate Tests
+// =============================================================================
+
+/// Size in bytes of the dummy audio written by `create_dummy_audio_file`.
+fn dummy_size(name: &str) -> u64 {
+    format!("fake audio data for {}", name).len() as u64
+}
+
+#[test]
+fn test_saved_song_is_found_as_exact_duplicate() {
+    let (temp_dir, base_path) = setup_test_library();
+    let source = create_dummy_audio_file(&temp_dir, "song.mp3");
+    let file = with_fingerprint(create_file_to_save(source, "Song", "Artist", "Album", 2020, 1), "180:AQAD");
+    let saved = save_to_library(base_path.clone(), vec![file]).unwrap();
+
+    let duplicate = find_duplicate(&base_path, "180:AQAD", dummy_size("song.mp3")).unwrap();
+
+    assert_eq!(duplicate.kind, DuplicateKind::Exact);
+    assert_eq!(duplicate.song_id, saved.song_ids[0]);
+    assert_eq!(duplicate.title, "Song");
+}
+
+#[test]
+fn test_same_fingerprint_with_different_size_is_possible_duplicate() {
+    let (temp_dir, base_path) = setup_test_library();
+    let source = create_dummy_audio_file(&temp_dir, "song.mp3");
+    let file = with_fingerprint(create_file_to_save(source, "Song", "Artist", "Album", 2020, 1), "180:AQAD");
+    save_to_library(base_path.clone(), vec![file]).unwrap();
+
+    let duplicate = find_duplicate(&base_path, "180:AQAD", dummy_size("song.mp3") + 1).unwrap();
+
+    assert_eq!(duplicate.kind, DuplicateKind::Possible);
+}
+
+#[test]
+fn test_unknown_fingerprint_and_uninitialised_library_have_no_duplicate() {
+    let (temp_dir, base_path) = setup_test_library();
+    let source = create_dummy_audio_file(&temp_dir, "song.mp3");
+    let file = with_fingerprint(create_file_to_save(source, "Song", "Artist", "Album", 2020, 1), "180:AQAD");
+    save_to_library(base_path.clone(), vec![file]).unwrap();
+
+    assert!(find_duplicate(&base_path, "200:ZZZZ", dummy_size("song.mp3")).is_none());
+    assert!(find_duplicate("/no/such/library", "180:AQAD", 1).is_none());
+}
+
+#[test]
+fn test_deleted_song_is_not_a_duplicate_and_can_be_readded() {
+    let (temp_dir, base_path) = setup_test_library();
+    let source = create_dummy_audio_file(&temp_dir, "song.mp3");
+    let file = with_fingerprint(create_file_to_save(source, "Song", "Artist", "Album", 2020, 1), "180:AQAD");
+    let saved = save_to_library(base_path.clone(), vec![file.clone()]).unwrap();
+
+    delete_songs(base_path.clone(), saved.song_ids).unwrap();
+    assert!(find_duplicate(&base_path, "180:AQAD", dummy_size("song.mp3")).is_none());
+
+    let result = save_to_library(base_path.clone(), vec![file]).unwrap();
+    assert_eq!(result.files_saved, 1);
+    assert!(find_duplicate(&base_path, "180:AQAD", dummy_size("song.mp3")).is_some());
+}
+
+#[test]
+fn test_reused_audio_path_drops_the_old_fingerprint() {
+    let (temp_dir, base_path) = setup_test_library();
+    let first = create_dummy_audio_file(&temp_dir, "first.mp3");
+    let second = create_dummy_audio_file(&temp_dir, "second.mp3");
+
+    let saved = save_to_library(
+        base_path.clone(),
+        vec![with_fingerprint(create_file_to_save(first, "First", "Artist", "Album", 2020, 1), "180:AQAD")],
+    )
+    .unwrap();
+    delete_songs(base_path.clone(), saved.song_ids).unwrap();
+
+    // Saved without a fingerprint into the path the deleted song used
+    save_to_library(
+        base_path.clone(),
+        vec![create_file_to_save(second, "Second", "Artist", "Album", 2020, 2)],
+    )
+    .unwrap();
+
+    assert!(find_duplicate(&base_path, "180:AQAD", dummy_size("first.mp3")).is_none());
+}
+
+#[test]
+fn test_backfill_only_attempts_songs_without_a_fingerprint() {
+    let (temp_dir, base_path) = setup_test_library();
+    let known = create_dummy_audio_file(&temp_dir, "known.mp3");
+    let unknown = create_dummy_audio_file(&temp_dir, "unknown.mp3");
+    save_to_library(
+        base_path.clone(),
+        vec![
+            with_fingerprint(create_file_to_save(known, "Known", "Artist", "Album", 2020, 1), "180:AQAD"),
+            create_file_to_save(unknown, "Unknown", "Artist", "Album", 2020, 2),
+        ],
+    )
+    .unwrap();
+
+    // The dummy file is not real audio, so the one song that is attempted fails
+    let result = tauri::async_runtime::block_on(backfill_fingerprints(base_path.clone(), 0, 10)).unwrap();
+    assert_eq!((result.fingerprinted, result.failed, result.remaining), (0, 1, 1));
+
+    // Skipping past the failed song leaves nothing to attempt
+    let result = tauri::async_runtime::block_on(backfill_fingerprints(base_path.clone(), 1, 10)).unwrap();
+    assert_eq!((result.fingerprinted, result.failed, result.remaining), (0, 0, 1));
+}
+
+#[test]
+fn test_list_audio_files_finds_nested_audio_and_ignores_the_rest() {
+    let temp_dir = tempfile::TempDir::new().unwrap();
+    let root = temp_dir.path();
+    std::fs::create_dir_all(root.join("b/deep")).unwrap();
+    std::fs::create_dir_all(root.join(".hidden")).unwrap();
+    for file in ["a.mp3", "b/deep/c.FLAC", "b/notes.txt", ".hidden/d.mp3", ".e.mp3"] {
+        std::fs::write(root.join(file), "x").unwrap();
+    }
+
+    let found = list_audio_files(root.to_string_lossy().to_string()).unwrap();
+
+    let expected: Vec<String> = ["a.mp3", "b/deep/c.FLAC"]
+        .iter()
+        .map(|f| root.join(f).to_string_lossy().to_string())
+        .collect();
+    assert_eq!(found, expected);
+    assert!(list_audio_files("/no/such/folder".to_string()).is_err());
+}
+
+#[test]
+fn test_save_to_playlist_includes_existing_songs_without_copying_them() {
+    let (temp_dir, base_path) = setup_test_library();
+    let source = create_dummy_audio_file(&temp_dir, "song.mp3");
+    let saved = save_to_library(
+        base_path.clone(),
+        vec![create_file_to_save(source, "Song", "Artist", "Album", 2020, 1)],
+    )
+    .unwrap();
+    let existing_id = saved.song_ids[0];
+
+    let files: Vec<FileToSaveWithPlaylist> = Vec::new();
+    let result = save_to_playlist(
+        base_path.clone(),
+        "Matches".to_string(),
+        files,
+        Some(vec![existing_id, existing_id]),
+    )
+    .unwrap();
+
+    assert_eq!(result.files_saved, 0);
+    assert_eq!(load_playlist(base_path.clone(), result.playlist_id).unwrap().song_ids, vec![existing_id]);
+    assert_eq!(load_library(base_path).unwrap().songs.len(), 1);
 }
