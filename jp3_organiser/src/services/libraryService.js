@@ -45,6 +45,22 @@ export async function clearLibraryPath() {
 }
 
 /**
+ * Get the last folder scanned with "Add folder"; the picker opens there next time
+ * @returns {Promise<string|null>} The folder or null if none yet
+ */
+export async function getScanDefaultPath() {
+  return await invoke('get_scan_default_path');
+}
+
+/**
+ * Remember the folder just scanned with "Add folder"
+ * @param {string} path - An existing directory
+ */
+export async function setScanDefaultPath(path) {
+  return await invoke('set_scan_default_path', { path });
+}
+
+/**
  * Initialize the JP3 library directory structure
  * Creates: jp3/music/00/, jp3/metadata/, jp3/playlists/
  * Also creates an empty library.bin file
@@ -85,6 +101,7 @@ export async function getLibraryInfo(basePath) {
  * @typedef {Object} FileToSave
  * @property {string} sourcePath - Original file path
  * @property {Object} metadata - Metadata object with title, artist, album, etc.
+ * @property {string} [fingerprint] - Audio identity from processing, stored to recognise the song later
  * 
  * @typedef {Object} SaveToLibraryResult
  * @property {number} filesSaved - Number of files copied
@@ -424,6 +441,7 @@ export async function deletePlaylistByName(basePath, playlistName) {
  * @param {string} basePath - The base library directory path
  * @param {string} playlistName - Name for the new playlist
  * @param {FileToSave[]} files - Files to save with their metadata
+ * @param {number[]} [existingSongIds] - Library songs to include as well (not copied)
  * @returns {Promise<SaveToPlaylistResult>} Result with counts and playlist info
  * 
  * @typedef {Object} SaveToPlaylistResult
@@ -435,8 +453,8 @@ export async function deletePlaylistByName(basePath, playlistName) {
  * @property {number} playlistId - The created playlist's ID
  * @property {string} playlistName - The playlist name
  */
-export async function saveToPlaylist(basePath, playlistName, files) {
-  return await invoke('save_to_playlist', { basePath, playlistName, files });
+export async function saveToPlaylist(basePath, playlistName, files, existingSongIds = []) {
+  return await invoke('save_to_playlist', { basePath, playlistName, files, existingSongIds });
 }
 
 /**
@@ -478,4 +496,19 @@ export async function removeSongsFromPlaylist(basePath, playlistId, songIds) {
  */
 export async function renamePlaylist(basePath, playlistId, newName) {
   return await invoke('rename_playlist', { basePath, playlistId, newName });
+}
+
+/**
+ * Add songs that are already in the library to the playlist chosen in the upload flow.
+ * Creates the playlist when it is new. No audio is copied.
+ *
+ * @param {string} basePath - The base library directory path
+ * @param {{playlist: string, playlistId: number|null}} uploadContext - null playlistId = new playlist
+ * @param {number[]} songIds - Library song IDs
+ */
+export async function addLibrarySongsToPlaylist(basePath, { playlist, playlistId }, songIds) {
+  if (playlistId !== null && playlistId !== undefined) {
+    return await addSongsToPlaylist(basePath, playlistId, songIds);
+  }
+  return await saveToPlaylist(basePath, playlist, [], songIds);
 }

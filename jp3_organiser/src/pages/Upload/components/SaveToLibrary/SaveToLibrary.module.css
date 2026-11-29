@@ -22,10 +22,16 @@
   margin-bottom: 0.5rem;
   gap: 1rem;
   transition: background-color 0.15s ease;
+  /* Rendered as a button so a song can be opened for review */
+  width: 100%;
+  background-color: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.fileItem:last-child {
-  margin-bottom: 0;
+.fileItem:hover {
+  border-color: var(--primary);
 }
 
 .fileItemActive {
@@ -153,4 +159,28 @@
   font-size: 0.9rem;
   font-weight: 500;
   opacity: 0.9;
+}
+
+/* A song already in the library: listed, but not opened for review */
+.libraryItem {
+  cursor: default;
+}
+
+.excluded .fileName,
+.excluded .fileMeta {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.removeButton {
+  flex-shrink: 0;
+  padding: 0.3rem 0.75rem;
+  background-color: transparent;
+  border: 1px solid var(--primary);
+  color: var(--primary);
+}
+
+.removeButton:hover {
+  background-color: var(--primary);
+  color: var(--sketch-bg);
 }

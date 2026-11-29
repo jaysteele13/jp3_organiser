@@ -414,7 +414,7 @@ Commands are organized into modules under `src-tauri/src/commands/`:
 
 | Module | Commands |
 |--------|----------|
-| `audio.rs` | `process_audio_files`, `process_single_audio_file` |
+| `audio.rs` | `process_audio_files`, `process_single_audio_file`, `fingerprint_audio_file`, `lookup_audio_metadata`, `backfill_fingerprints`, `list_audio_files` |
 | `config.rs` | `get_library_path`, `set_library_path`, `clear_library_path` |
 | `library.rs` | `initialize_library`, `get_library_info`, `save_to_library`, `load_library`, `delete_songs`, `edit_song_metadata`, `get_library_stats`, `compact_library` |
 | `playlist.rs` | `create_playlist`, `load_playlist`, `list_playlists`, `delete_playlist_by_name`, `rename_playlist`, `save_to_playlist`, `add_songs_to_playlist`, `remove_songs_from_playlist` |
@@ -440,7 +440,8 @@ Services are in `src-tauri/src/services/`:
 | Service | Purpose |
 |---------|---------|
 | `fingerprint_service.rs` | Audio fingerprinting via fpcalc + AcoustID API lookup |
-| `metadata_enrichment_service.rs` | Single entry point for metadata enrichment pipeline (fingerprint → AcoustID → ranking) |
+| `metadata_enrichment_service.rs` | Metadata enrichment pipeline in two halves: `fingerprint_file` (local) and `lookup_metadata` (AcoustID → ranking) |
+| `fingerprint_store.rs` | Stored fingerprints (`fingerprints.json`) and the exact/possible duplicate rule |
 | `metadata_ranking_service.rs` | Ranking algorithm to select best metadata from AcoustID results |
 
 **Fingerprint Service:**
@@ -466,8 +467,9 @@ Models are in `src-tauri/src/models/`:
 |-------|--------|
 | `MetadataStatus` | Enum: Pending, Complete, Incomplete, Error, Success, Failed |
 | `AudioMetadata` | title, artist, album, trackNumber, year, durationSecs |
-| `TrackedAudioFile` | trackingId, filePath, fileName, fileExtension, fileSize, metadataStatus, metadata, errorMessage |
+| `TrackedAudioFile` | trackingId, filePath, fileName, fileExtension, fileSize, metadataStatus, metadata, errorMessage, fingerprint, duplicate |
 | `ProcessedAudioFingerprint` | fingerprintId, trackingId, fingerprintStatus, errorMessage, durationSeconds |
+| `DuplicateInfo` | kind (exact/possible), songId, title, artist, album |
 | `ProcessedFilesResult` | files, completeCount, incompleteCount, errorCount |
 
 #### Library Models (`library.rs`)
@@ -901,13 +903,19 @@ npm run tauri-clean
 
 | Test File | Purpose |
 |-----------|---------|
-| `library_tests.rs` | Library management: string deduplication, duplicate detection, soft delete, edit, compaction |
+| `library_tests.rs` | Library management: string deduplication, duplicate detection, soft delete, edit, compaction, fingerprint duplicates, folder listing |
+| `fingerprint_store_tests.rs` | Fingerprint store: match rule, load/save |
 | `metadata_ranking_tests.rs` | Metadata ranking algorithm: source counting, date ranking, album type bonus |
 
 Run tests:
 ```bash
 cd src-tauri
 cargo test
+```
+
+The build bundles `src-tauri/.env`. Where that file is absent, run tests with the resource list overridden:
+```bash
+TAURI_CONFIG='{"bundle":{"resources":[]}}' cargo test
 ```
 
 ## Performance Considerations
@@ -932,6 +940,18 @@ cargo test
 - Duplicate detection by (title, artist_id, album_id) tuple
 - New entries appended rather than rebuilding entire file
 - Returns both `songIds` (new) and `duplicateSongIds` (existing) for playlist inclusion
+
+### Fingerprint Duplicate Check
+Spec: `planning/add-folder-duplicate-check-spec.md` (repo root).
+- **Store:** `jp3/metadata/fingerprints.json` maps audio path (`00/001.mp3`) to `{ fingerprint, size }`. It is separate from `library.bin`, so the ESP32 never reads it. `fingerprint` is `"{durationSecs}:{chromaprint}"`. Logic lives in `services/fingerprint_store.rs`.
+- **Written by:** `save_to_library` (for each newly saved song) and `backfill_fingerprints` (songs saved before the store existed). Only active songs can match; a reused audio path replaces its old entry.
+- **Processing is two commands:** `fingerprint_audio_file` (local `fpcalc` + store check, sets `duplicate`) then `lookup_audio_metadata` (AcoustID). The frontend (`processAudioFilesIncremental`) only looks up files with no match, so known songs cost no API call.
+- **Match rule:** same fingerprint + same file size = `exact` (counted, skipped); same fingerprint + different size = `possible` (listed in `DuplicateSummary`). Repeats inside one batch are caught by `utils/duplicateMatches.js`.
+- **Matched files** live in `matchedFiles` in the upload cache, never in `trackedFiles`, so they are not reviewed or saved. "Add anyway" looks the file up and moves it to `trackedFiles`. Save does not check fingerprints; the (title, artist, album) check still applies.
+- **Playlist modes:** matched library songs are added to the playlist by ID (`existingSongIds` on `save_to_playlist`, or `add_songs_to_playlist`), never copied. Possible duplicates get "Use library song" instead of "Add anyway". Library songs about to join the playlist are listed on the save screen (`SaveToLibrary`) beside the new files, each with "Don't add" / "Undo". On the processing screen they appear as rows tagged "Retrieval". In Playlist modes the save screen has only the save button and Cancel (no Back to Review or Start Over); clicking a new song still opens it in review.
+- **Select Music Folder** button (all upload modes; in Album and Artist modes the album/artist you entered is applied to every file found): `list_audio_files` walks all subfolders (hidden entries skipped). The folder picked is remembered in `config.json` (`scan_default_path`) and the picker opens there next time.
+- **Confirm all** confirms every complete file and jumps to the save screen; clicking a song there opens it in review.
+- Not handled: the same song in a different encode (MP3 vs FLAC) has a different fingerprint.
 
 ### Upload State Persistence
 - `UploadCacheProvider` wraps app for persistent upload state

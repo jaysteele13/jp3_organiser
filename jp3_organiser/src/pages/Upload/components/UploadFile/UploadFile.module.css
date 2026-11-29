@@ -267,6 +267,7 @@
 .statusAutomated,
 .statusIncomplete,
 .statusError,
+.statusRetrieval,
 .statusPending {
   display: inline-block;
   padding: 0.2rem 0.5rem;
@@ -293,6 +294,11 @@
 
 .statusError {
   background-color: var(--primary);
+  color: #fff;
+}
+
+.statusRetrieval {
+  background-color: var(--retrieval-status);
   color: #fff;
 }
 

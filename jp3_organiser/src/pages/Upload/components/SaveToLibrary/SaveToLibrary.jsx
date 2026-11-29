@@ -9,6 +9,8 @@
  *   to library AND creates a new playlist with those songs.
  * - Existing playlist (playlistId = number): Saves songs to library, then adds
  *   the returned song IDs to the existing playlist.
+ * - In both, library songs the selection matched by fingerprint are listed too
+ *   ("already in library") and join the playlist without being copied.
  * 
  * @param {Object} props
  * @param {string} props.libraryPath - The configured library directory path
@@ -16,12 +18,12 @@
  * @param {Object} props.toast - Toast instance from parent
  */
 
-import React, { useState, useCallback } from 'react';
-import { saveToLibrary, saveToPlaylist, addSongsToPlaylist, MetadataStatus, setMbids, hasMbid, searchAlbumMbidsBatch, setArtistMbid } from '../../../../services';
+import React, { useState, useCallback, useMemo } from 'react';
+import { saveToLibrary, saveToPlaylist, addSongsToPlaylist, addLibrarySongsToPlaylist, MetadataStatus, setMbids, hasMbid, searchAlbumMbidsBatch, setArtistMbid } from '../../../../services';
 import { removeAlbumNotFound, removeArtistNotFound } from '../../../../services/coverArtNotFoundStore';
 import { useUploadCache } from '../../../../hooks';
 import { invalidateLibraryCache } from '../../../../hooks/libraryCache';
-import { UPLOAD_MODE } from '../../../../utils';
+import { UPLOAD_MODE, groupMatches } from '../../../../utils';
 import styles from './SaveToLibrary.module.css';
 
 export default function SaveToLibrary({ libraryPath, workflow, toast }) {
@@ -29,12 +31,29 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
   const [saveError, setSaveError] = useState(null);
 
   const cache = useUploadCache();
-  const { confirmedFiles, removeConfirmedFiles, clearAll, uploadMode, uploadContext } = cache;
+  const {
+    confirmedFiles, trackedFiles, matchedFiles, removeConfirmedFiles, updateMatchedFile,
+    clearMatchedFiles, clearAll, uploadMode, uploadContext,
+  } = cache;
   
   const isPlaylistMode = uploadMode === UPLOAD_MODE.PLAYLIST;
   const playlistName = uploadContext?.playlist;
   const playlistId = uploadContext?.playlistId;
   const isExistingPlaylist = isPlaylistMode && playlistId !== null;
+
+  // Playlist modes: one row per library song the selection matched. These join the
+  // playlist by ID and are never copied.
+  const librarySongs = useMemo(() => {
+    if (!isPlaylistMode) return [];
+    const bySongId = new Map();
+    groupMatches(matchedFiles).exact
+      .filter(f => f.duplicate.songId !== null)
+      .forEach(f => bySongId.has(f.duplicate.songId) || bySongId.set(f.duplicate.songId, f));
+    return [...bySongId.values()];
+  }, [isPlaylistMode, matchedFiles]);
+  // "Don't add" only marks a song as excluded, so it can be undone
+  const includedSongIds = librarySongs.filter(f => !f.excluded).map(f => f.duplicate.songId);
+  const totalCount = confirmedFiles.length + includedSongIds.length;
 
   /**
    * Store MBIDs for albums after saving to library.
@@ -170,7 +189,9 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
       f => f.metadataStatus === MetadataStatus.COMPLETE
     );
 
-    if (filesToSave.length === 0) {
+    const matchedIds = includedSongIds;
+
+    if (filesToSave.length === 0 && matchedIds.length === 0) {
       setSaveError('No complete files to add');
       return;
     }
@@ -182,11 +203,16 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
       const files = filesToSave.map(f => ({
         sourcePath: f.filePath,
         metadata: f.metadata,
+        fingerprint: f.fingerprint,
       }));
 
       let message;
       
-      if (isExistingPlaylist) {
+      if (files.length === 0) {
+        // Only library songs: nothing to copy, just put them in the playlist
+        await addLibrarySongsToPlaylist(libraryPath, uploadContext, matchedIds);
+        message = `Added ${matchedIds.length} library song(s) to playlist "${playlistName}".`;
+      } else if (isExistingPlaylist) {
         // Existing playlist mode: save to library, then add songs to playlist
         const libraryResult = await saveToLibrary(libraryPath, files);
         
@@ -195,17 +221,19 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
         
         // Combine newly saved songs AND duplicate songs (which already exist in library)
         // Both should be added to the playlist
-        const allSongIds = [
+        // A Set because a matched song can also come back as a title/artist/album duplicate
+        const allSongIds = [...new Set([
           ...(libraryResult.songIds || []),
           ...(libraryResult.duplicateSongIds || []),
-        ];
+          ...matchedIds,
+        ])];
         
         if (allSongIds.length > 0) {
           await addSongsToPlaylist(libraryPath, playlistId, allSongIds);
         }
         
         const newSongsCount = libraryResult.songIds?.length || 0;
-        const duplicatesCount = libraryResult.duplicateSongIds?.length || 0;
+        const duplicatesCount = (libraryResult.duplicateSongIds?.length || 0) + matchedIds.length;
         
         message = `Added ${allSongIds.length} song(s) to playlist "${playlistName}". `;
         
@@ -218,7 +246,7 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
         }
       } else if (isPlaylistMode && playlistName) {
         // New playlist mode: save to library AND create playlist
-        const result = await saveToPlaylist(libraryPath, playlistName, files);
+        const result = await saveToPlaylist(libraryPath, playlistName, files, matchedIds);
         
         // Store MBIDs for cover art fetching
         await storeMbids(filesToSave);
@@ -228,6 +256,9 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
         
         if (result.duplicatesSkipped > 0) {
           message += ` ${result.duplicatesSkipped} skipped.`;
+        }
+        if (matchedIds.length > 0) {
+          message += ` ${matchedIds.length} library song(s) also added.`;
         }
       } else {
         // Normal mode: save to library only
@@ -248,13 +279,22 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
       invalidateLibraryCache(libraryPath);
       toast.showToast(message, 'success');
       removeConfirmedFiles();
+      clearMatchedFiles();
       workflow.saveComplete();
     } catch (err) {
       setSaveError(`Failed to save to library: ${err}`);
     } finally {
       setIsSaving(false);
     }
-  }, [libraryPath, confirmedFiles, removeConfirmedFiles, workflow, toast, isPlaylistMode, isExistingPlaylist, playlistName, playlistId, storeMbids]);
+  }, [libraryPath, confirmedFiles, includedSongIds, uploadContext, removeConfirmedFiles, clearMatchedFiles, workflow, toast, isPlaylistMode, isExistingPlaylist, playlistName, playlistId, storeMbids]);
+
+  // Open one song in the review screen, where it can be unconfirmed and edited
+  const handleOpenFile = useCallback((trackingId) => {
+    const index = trackedFiles
+      .filter(f => f.metadataStatus !== MetadataStatus.ERROR)
+      .findIndex(f => f.trackingId === trackingId);
+    workflow.backToReview(Math.max(index, 0));
+  }, [workflow, trackedFiles]);
 
   const handleBackToReview = useCallback(() => {
     const startIndex = confirmedFiles.findIndex(f => !f.isConfirmed);
@@ -280,10 +320,10 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
         </h3>
         <p className={styles.completeMessage}>
           {isExistingPlaylist
-            ? `${confirmedFiles.length} file(s) will be added to playlist "${playlistName}".`
+            ? `${totalCount} file(s) will be added to playlist "${playlistName}".`
             : isPlaylistMode 
-              ? `${confirmedFiles.length} file(s) will create a new playlist "${playlistName}".`
-              : `${confirmedFiles.length} file(s) confirmed and ready to be added.`
+              ? `${totalCount} file(s) will create a new playlist "${playlistName}".`
+              : `${totalCount} file(s) confirmed and ready to be added.`
           }
         </p>
       </div>
@@ -301,28 +341,38 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
           {isSaving 
             ? 'Saving...' 
             : isExistingPlaylist
-              ? `Add ${confirmedFiles.length} Song(s) to Playlist`
+              ? `Add ${totalCount} Song(s) to Playlist`
               : isPlaylistMode
-                ? `Create Playlist with ${confirmedFiles.length} Song(s)`
-                : `Add ${confirmedFiles.length} File(s) to Library`
+                ? `Create Playlist with ${totalCount} Song(s)`
+                : `Add ${totalCount} File(s) to Library`
           }
         </button>
 
-        <button
-          className={styles.backButton}
-          onClick={handleBackToReview}
-          disabled={isSaving}
-        >
-          Back to Review
-        </button>
+        {/* Playlist modes keep this screen to save or cancel; songs are fixed from the list below */}
+        {!isPlaylistMode && (
+          <>
+            <button
+              className={styles.backButton}
+              onClick={handleBackToReview}
+              disabled={isSaving || confirmedFiles.length === 0}
+            >
+              Back to Review
+            </button>
 
-        <button
-          className={styles.resetButton}
-          onClick={handleReset}
-          disabled={isSaving}
-        >
-          Start Over
-        </button>
+            <button
+              className={styles.resetButton}
+              onClick={handleReset}
+              disabled={isSaving}
+            >
+              Start Over
+            </button>
+          </>
+        )}
+        {isPlaylistMode && (
+          <button className={styles.resetButton} onClick={handleReset} disabled={isSaving}>
+            Cancel
+          </button>
+        )}
       </div>
 
       {/* Confirmed files list */}
@@ -332,13 +382,39 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
         </h4>
         <ul className={styles.fileList}>
           {confirmedFiles.map(file => (
-            <li key={file.trackingId} className={styles.fileItem}>
-              <span className={styles.fileName}>
-                {file.metadata?.title || file.fileName}
-              </span>
+            <li key={file.trackingId}>
+              <button
+                className={styles.fileItem}
+                onClick={() => handleOpenFile(file.trackingId)}
+                disabled={isSaving}
+                title="Review or edit this song"
+              >
+                <span className={styles.fileName}>
+                  {file.metadata?.title || file.fileName}
+                </span>
+                <span className={styles.fileMeta}>
+                  {file.metadata?.artist} - {file.metadata?.album}
+                </span>
+              </button>
+            </li>
+          ))}
+          {librarySongs.map(file => (
+            <li
+              key={file.trackingId}
+              className={`${styles.fileItem} ${styles.libraryItem} ${file.excluded ? styles.excluded : ''}`}
+            >
+              <span className={styles.fileName}>{file.duplicate.title}</span>
               <span className={styles.fileMeta}>
-                {file.metadata?.artist} - {file.metadata?.album}
+                {file.duplicate.artist} - {file.duplicate.album}
+                {file.excluded ? ' (will not be added)' : ' (already in library)'}
               </span>
+              <button
+                className={styles.removeButton}
+                onClick={() => updateMatchedFile(file.trackingId, { excluded: !file.excluded })}
+                disabled={isSaving}
+              >
+                {file.excluded ? 'Undo' : "Don't add"}
+              </button>
             </li>
           ))}
         </ul>

@@ -9,6 +9,7 @@
  * - Incomplete: Missing required fields
  * - Error: Failed to process
  * - Pending: Waiting to be processed
+ * - Retrieval: Already in the library; fetched from there instead of being copied
  */
 
 import React from 'react';
@@ -21,6 +22,7 @@ const STATUS_CONFIG = {
   [MetadataStatus.INCOMPLETE]: { className: styles.statusIncomplete, label: 'Incomplete' },
   [MetadataStatus.ERROR]: { className: styles.statusError, label: 'Error' },
   [MetadataStatus.PENDING]: { className: styles.statusPending, label: 'Pending' },
+  retrieval: { className: styles.statusRetrieval, label: 'Retrieval' },
 };
 
 /**

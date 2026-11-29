@@ -5,7 +5,9 @@
  * Extracts the file processing logic from the original useFileUpload hook.
  * 
  * This hook handles:
- * - File selection via native dialog
+ * - File or folder selection via native dialog
+ * - One-time fingerprinting of songs already in the library
+ * - Skipping the AcoustID lookup for files that match an existing song
  * - Incremental processing with rate limiting
  * - Progress tracking
  * - Cancellation support
@@ -13,7 +15,15 @@
 
 import { useState, useCallback, useRef } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { processAudioFilesIncremental, MetadataStatus } from '../../../../../services';
+import {
+  processAudioFilesIncremental,
+  backfillFingerprints,
+  listAudioFiles,
+  lookupAudioMetadata,
+  getScanDefaultPath,
+  setScanDefaultPath,
+  MetadataStatus,
+} from '../../../../../services';
 import { useUploadCache } from '../../../../../hooks';
 import { UPLOAD_MODE } from '../../../../../utils';
 
@@ -134,7 +144,10 @@ function applyUploadContext(file, uploadMode, uploadContext) {
   };
 }
 
-export function useFileProcessor() {
+/** Library songs fingerprinted per backend call, so progress can be shown. */
+const BACKFILL_CHUNK = 10;
+
+export function useFileProcessor(libraryPath) {
   const cache = useUploadCache();
   
   // Local state (transient)
@@ -147,44 +160,55 @@ export function useFileProcessor() {
   // Check if all files are processed (not still processing)
   const isProcessingComplete = !isProcessing && cache.trackedFiles.length > 0;
 
-  // Select and process files incrementally
-  const selectFiles = useCallback(async () => {
+  // Fingerprint library songs saved before fingerprints were stored, so they can be recognised.
+  // After the first full run this finds nothing to do.
+  const fingerprintLibrary = useCallback(async () => {
     try {
-      cache.clearError();
-      cancelRef.current = false;
-      
-      const selected = await open({
-        multiple: true,
-        directory: false,
-        filters: [{
-          name: 'Audio Files',
-          extensions: AUDIO_EXTENSIONS,
-        }],
-      });
+      let failed = 0;
+      let total = null;
+      while (!cancelRef.current) {
+        const result = await backfillFingerprints(libraryPath, failed, BACKFILL_CHUNK);
+        failed += result.failed;
+        total ??= result.remaining + result.fingerprinted;
 
-      if (!selected) return false;
+        const pending = result.remaining - failed;
+        if (pending <= 0 || result.fingerprinted + result.failed === 0) break;
+        setProcessingProgress({ current: total - pending, total, label: 'Fingerprinting library' });
+      }
+    } catch (err) {
+      // Not fatal: songs without a fingerprint are simply treated as new
+      console.error('Failed to fingerprint existing library songs:', err);
+    }
+  }, [libraryPath]);
 
-      const paths = Array.isArray(selected) ? selected : [selected];
-      
+  // Process files one at a time, appending each as it completes
+  const processPaths = useCallback(async (paths) => {
+    try {
       // Reset state for new batch
       cache.setFiles([]);
+      cache.clearMatchedFiles();
       setIsProcessing(true);
+
+      await fingerprintLibrary();
       setProcessingProgress({ current: 0, total: paths.length });
 
-      // Process files one at a time, appending each as it completes
-      await processAudioFilesIncremental(paths, {
+      const advance = (currentIndex, totalFiles) =>
+        setProcessingProgress({ current: currentIndex + 1, total: totalFiles });
+
+      await processAudioFilesIncremental(paths, libraryPath, {
         onFileProcessed: (file, currentIndex, totalFiles) => {
-          let enhancedFile = enhanceFile(file);
           // Apply upload context overrides (album/artist from user)
-          enhancedFile = applyUploadContext(enhancedFile, cache.uploadMode, cache.uploadContext);
-          cache.addFile(enhancedFile);
-          setProcessingProgress({ current: currentIndex + 1, total: totalFiles });
+          cache.addFile(applyUploadContext(enhanceFile(file), cache.uploadMode, cache.uploadContext));
+          advance(currentIndex, totalFiles);
+        },
+        onFileMatched: (file, currentIndex, totalFiles) => {
+          cache.addMatchedFile(file);
+          advance(currentIndex, totalFiles);
         },
         onFileError: (err, filePath, currentIndex, totalFiles) => {
           console.error(`Failed to process ${filePath}:`, err);
-          const errorFile = createErrorFile(filePath, err);
-          cache.addFile(errorFile);
-          setProcessingProgress({ current: currentIndex + 1, total: totalFiles });
+          cache.addFile(createErrorFile(filePath, err));
+          advance(currentIndex, totalFiles);
         },
         shouldCancel: () => cancelRef.current,
       });
@@ -197,6 +221,59 @@ export function useFileProcessor() {
     } finally {
       setIsProcessing(false);
       setProcessingProgress({ current: 0, total: 0 });
+    }
+  }, [cache, libraryPath, fingerprintLibrary]);
+
+  // Pick individual files and process them
+  const selectFiles = useCallback(async () => {
+    cache.clearError();
+    cancelRef.current = false;
+
+    const selected = await open({
+      multiple: true,
+      directory: false,
+      filters: [{
+        name: 'Audio Files',
+        extensions: AUDIO_EXTENSIONS,
+      }],
+    });
+    if (!selected) return false;
+
+    return processPaths(Array.isArray(selected) ? selected : [selected]);
+  }, [cache, processPaths]);
+
+  // Pick a folder and process every audio file in it and its subfolders
+  const selectFolder = useCallback(async () => {
+    cache.clearError();
+    cancelRef.current = false;
+
+    try {
+      // Open the picker where the last scanned folder was
+      const lastFolder = await getScanDefaultPath().catch(() => null);
+      const folder = await open({ directory: true, defaultPath: lastFolder || undefined });
+      if (!folder) return false;
+      setScanDefaultPath(folder).catch(err => console.error('Failed to remember folder:', err));
+
+      const paths = await listAudioFiles(folder);
+      if (paths.length === 0) {
+        cache.setError('No audio files found in that folder.');
+        return false;
+      }
+      return processPaths(paths);
+    } catch (err) {
+      cache.setError(err.toString());
+      return false;
+    }
+  }, [cache, processPaths]);
+
+  // Treat a matched file as a new song after all: look it up and move it into the review list
+  const addAnyway = useCallback(async (file) => {
+    cache.removeMatchedFile(file.trackingId);
+    try {
+      const looked = await lookupAudioMetadata({ ...file, duplicate: null });
+      cache.addFile(applyUploadContext(enhanceFile(looked), cache.uploadMode, cache.uploadContext));
+    } catch (err) {
+      cache.addFile(createErrorFile(file.filePath, err));
     }
   }, [cache]);
 
@@ -225,6 +302,8 @@ export function useFileProcessor() {
     
     // Actions
     selectFiles,
+    selectFolder,
+    addAnyway,
     cancelProcessing,
     clearFiles,
     clearError: cache.clearError,

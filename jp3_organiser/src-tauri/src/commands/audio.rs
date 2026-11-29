@@ -4,12 +4,23 @@
 //! - Processing selected audio files via metadata enrichment pipeline
 //! - Assigning tracking IDs
 //! - Rate limiting between API calls
+//! - Recognising files already in the library by fingerprint
+//! - Listing the audio files in a folder
 
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+use serde::Serialize;
 use uuid::Uuid;
 
-use crate::models::{ProcessedFilesResult, TrackedAudioFile};
-use crate::services::fingerprint_service::rate_limit_delay;
-use crate::services::metadata_enrichment_service;
+use crate::commands::library::{load_library, metadata_dir, music_dir};
+use crate::models::{DuplicateInfo, DuplicateKind, ProcessedFilesResult, TrackedAudioFile};
+use crate::services::fingerprint_service::{process_audio_fingerprint, rate_limit_delay};
+use crate::services::fingerprint_store::{
+    self, make_fingerprint, DuplicateMatch, FingerprintEntry,
+};
+use crate::services::metadata_enrichment_service::{self, SUPPORTED_EXTENSIONS};
 
 /// Process a list of audio file paths.
 ///
@@ -68,4 +79,157 @@ pub async fn process_single_audio_file(file_path: String) -> Result<TrackedAudio
 
     log::info!("Finished processing file: {}", enriched.file_name);
     Ok(enriched)
+}
+
+/// Find the library song with the same fingerprint as an incoming file, if any.
+///
+/// Returns `None` when there is no match or the library cannot be read.
+pub fn find_duplicate(base_path: &str, fingerprint: &str, size: u64) -> Option<DuplicateInfo> {
+    let library = load_library(base_path.to_string()).ok()?;
+    let active_songs: HashMap<String, u32> =
+        library.songs.iter().map(|s| (s.path.clone(), s.id)).collect();
+    let store = fingerprint_store::load(&metadata_dir(base_path));
+
+    let (kind, song_id) = match fingerprint_store::classify(&store, &active_songs, fingerprint, size)
+    {
+        DuplicateMatch::Exact { song_id } => (DuplicateKind::Exact, song_id),
+        DuplicateMatch::Possible { song_id } => (DuplicateKind::Possible, song_id),
+        DuplicateMatch::None => return None,
+    };
+    let song = library.songs.iter().find(|s| s.id == song_id)?;
+
+    Some(DuplicateInfo {
+        kind,
+        song_id,
+        title: song.title.clone(),
+        artist: song.artist_name.clone(),
+        album: song.album_name.clone(),
+    })
+}
+
+/// Fingerprint one file (no network) and check it against the library.
+///
+/// The returned file has `fingerprint` set, and `duplicate` set when a library
+/// song has the same fingerprint. Call `lookup_audio_metadata` only for files
+/// that are not duplicates, so known songs cost no AcoustID request.
+#[tauri::command]
+pub async fn fingerprint_audio_file(
+    file_path: String,
+    base_path: String,
+) -> Result<TrackedAudioFile, String> {
+    let tracked_file = TrackedAudioFile::new(Uuid::new_v4().to_string(), file_path);
+    let mut file = metadata_enrichment_service::fingerprint_file(tracked_file);
+
+    if let Some(fingerprint) = &file.fingerprint {
+        file.duplicate = find_duplicate(&base_path, fingerprint, file.file_size);
+    }
+    Ok(file)
+}
+
+/// Look up a fingerprinted file in AcoustID and fill in its metadata.
+///
+/// The frontend is responsible for rate limiting between calls.
+#[tauri::command]
+pub async fn lookup_audio_metadata(file: TrackedAudioFile) -> Result<TrackedAudioFile, String> {
+    Ok(metadata_enrichment_service::lookup_metadata(file).await)
+}
+
+/// Progress of one `backfill_fingerprints` call.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackfillResult {
+    /// Songs fingerprinted by this call
+    pub fingerprinted: u32,
+    /// Songs this call tried but could not fingerprint
+    pub failed: u32,
+    /// Songs still without a fingerprint after this call (includes failed ones)
+    pub remaining: u32,
+}
+
+/// Fingerprint library songs that have no stored fingerprint (no network).
+///
+/// Works through at most `limit` songs per call so the caller can show progress.
+/// `skip` is the number of songs that already failed in earlier calls; they stay
+/// without a fingerprint, so the caller skips past them and they are retried on
+/// the next run.
+#[tauri::command]
+pub async fn backfill_fingerprints(
+    base_path: String,
+    skip: u32,
+    limit: u32,
+) -> Result<BackfillResult, String> {
+    let library = load_library(base_path.clone())?;
+    let active_songs: HashMap<String, u32> =
+        library.songs.iter().map(|s| (s.path.clone(), s.id)).collect();
+    let metadata_path = metadata_dir(&base_path);
+    let music_path = music_dir(&base_path);
+
+    let mut store = fingerprint_store::load(&metadata_path);
+    let missing = fingerprint_store::missing_paths(&store, &active_songs);
+
+    let mut fingerprinted = 0u32;
+    let mut failed = 0u32;
+    for path in missing.iter().skip(skip as usize).take(limit as usize) {
+        let audio_path = music_path.join(path);
+        let result = process_audio_fingerprint(&audio_path, String::new());
+        let size = fs::metadata(&audio_path).map(|m| m.len());
+
+        match (result.error_message, size) {
+            (None, Ok(size)) => {
+                let fingerprint =
+                    make_fingerprint(result.duration_seconds, &result.fingerprint_id);
+                store.insert(path.clone(), FingerprintEntry { fingerprint, size });
+                fingerprinted += 1;
+            }
+            _ => failed += 1,
+        }
+    }
+
+    if fingerprinted > 0 {
+        fingerprint_store::save(&metadata_path, &store)?;
+    }
+
+    Ok(BackfillResult {
+        fingerprinted,
+        failed,
+        remaining: missing.len() as u32 - fingerprinted,
+    })
+}
+
+fn collect_audio_files(dir: &Path, found: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+
+        let path = entry.path();
+        // file_type() does not follow symlinks, so a link loop cannot recurse forever
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            collect_audio_files(&path, found)?;
+        } else if file_type.is_file() {
+            let extension = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if SUPPORTED_EXTENSIONS.contains(&extension.as_str()) {
+                found.push(path.to_string_lossy().to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// List supported audio files in a folder and all of its subfolders, sorted by path.
+///
+/// Hidden files and folders (names starting with ".") are ignored.
+#[tauri::command]
+pub fn list_audio_files(dir: String) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    collect_audio_files(Path::new(&dir), &mut found)
+        .map_err(|e| format!("Failed to read folder: {}", e))?;
+    found.sort();
+    Ok(found)
 }

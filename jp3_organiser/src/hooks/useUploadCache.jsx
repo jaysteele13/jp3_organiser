@@ -65,6 +65,8 @@ const UploadCacheContext = createContext(null);
 export function UploadCacheProvider({ children }) {
   // Core state that persists across navigation
   const [trackedFiles, setTrackedFiles] = useState([]);
+  // Files whose fingerprint matched an existing song; kept apart so they are never reviewed or saved
+  const [matchedFiles, setMatchedFiles] = useState([]);
   const [error, setError] = useState(null);
   
   // Upload mode and context (album/artist/playlist pre-set by user)
@@ -152,9 +154,30 @@ export function UploadCacheProvider({ children }) {
     setTrackedFiles(files);
   }, []);
 
+  const addMatchedFile = useCallback((file) => {
+    setMatchedFiles(prev => [...prev, file]);
+  }, []);
+
+  const removeMatchedFile = useCallback((trackingId) => {
+    setMatchedFiles(prev => prev.filter(f => f.trackingId !== trackingId));
+  }, []);
+
+  const clearMatchedFiles = useCallback(() => {
+    setMatchedFiles([]);
+  }, []);
+
+  // Set flags on a matched file: `useLibrarySong` (treat a possible duplicate as the
+  // library song it matched) or `excluded` (leave that library song out of the playlist)
+  const updateMatchedFile = useCallback((trackingId, changes) => {
+    setMatchedFiles(prev => prev.map(file =>
+      file.trackingId === trackingId ? { ...file, ...changes } : file
+    ));
+  }, []);
+
   // Clear all files and error
   const clearAll = useCallback(() => {
     setTrackedFiles([]);
+    setMatchedFiles([]);
     setError(null);
     setUploadMode(UPLOAD_MODE.SONGS);
     setUploadContext({ album: null, artist: null, year: null, playlist: null, playlistId: null });
@@ -197,6 +220,13 @@ export function UploadCacheProvider({ children }) {
       }
       return file;
     }));
+  }, []);
+
+  // Confirm every file that has complete metadata in one go
+  const confirmAllComplete = useCallback(() => {
+    setTrackedFiles(prev => prev.map(file =>
+      file.metadataStatus === MetadataStatus.COMPLETE ? { ...file, isConfirmed: true } : file
+    ));
   }, []);
 
   // Unconfirm a file (for re-reviewing)
@@ -254,6 +284,7 @@ export function UploadCacheProvider({ children }) {
   const value = useMemo(() => ({
     // State
     trackedFiles,
+    matchedFiles,
     error,
     workflowState,
     uploadMode,
@@ -272,9 +303,14 @@ export function UploadCacheProvider({ children }) {
     addFile,
     addFiles,
     setFiles,
+    addMatchedFile,
+    removeMatchedFile,
+    clearMatchedFiles,
+    updateMatchedFile,
     clearAll,
     updateFileMetadata,
     confirmFile,
+    confirmAllComplete,
     unconfirmFile,
     unconfirmAllFiles,
     removeFile,
@@ -290,6 +326,7 @@ export function UploadCacheProvider({ children }) {
     setModeSelected,
   }), [
     trackedFiles,
+    matchedFiles,
     error,
     workflowState,
     uploadMode,
@@ -304,9 +341,14 @@ export function UploadCacheProvider({ children }) {
     addFile,
     addFiles,
     setFiles,
+    addMatchedFile,
+    removeMatchedFile,
+    clearMatchedFiles,
+    updateMatchedFile,
     clearAll,
     updateFileMetadata,
     confirmFile,
+    confirmAllComplete,
     unconfirmFile,
     unconfirmAllFiles,
     removeFile,

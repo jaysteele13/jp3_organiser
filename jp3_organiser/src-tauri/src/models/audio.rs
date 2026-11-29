@@ -101,6 +101,27 @@ impl AudioMetadata {
     }
 }
 
+/// Whether a matched file is the same file as a library song, or only sounds the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DuplicateKind {
+    /// Same fingerprint and same file size
+    Exact,
+    /// Same fingerprint, different file size
+    Possible,
+}
+
+/// The library song an incoming file matched by fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateInfo {
+    pub kind: DuplicateKind,
+    pub song_id: u32,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+}
+
 /// A tracked audio file in the upload pipeline.
 ///
 /// Each file gets a unique tracking ID for the session,
@@ -126,6 +147,12 @@ pub struct TrackedAudioFile {
     pub metadata: AudioMetadata,
     /// Error message if status is Error
     pub error_message: Option<String>,
+    /// Audio identity ("{duration_secs}:{chromaprint}"), set once fpcalc has run
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    /// Library song with the same fingerprint, if any
+    #[serde(default)]
+    pub duplicate: Option<DuplicateInfo>,
 }
 
 impl TrackedAudioFile {
@@ -154,6 +181,8 @@ impl TrackedAudioFile {
             metadata_source: MetadataSource::Unknown,
             metadata: AudioMetadata::default(),
             error_message: None,
+            fingerprint: None,
+            duplicate: None,
         }
     }
 

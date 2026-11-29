@@ -8,6 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use crate::services::fingerprint_store::{self, FingerprintEntry};
 use crate::models::{
     song_flags, AlbumEntry, ArtistEntry, AudioMetadata, LibraryHeader, LibraryInfo, ParsedAlbum,
     ParsedArtist, ParsedLibrary, ParsedSong, SaveToLibraryResult, SongEntry, StringTable,
@@ -134,6 +135,19 @@ pub fn get_library_info(base_path: String) -> Result<LibraryInfo, String> {
 pub struct FileToSave {
     pub source_path: String,
     pub metadata: AudioMetadata,
+    /// Audio identity from processing; None when fingerprinting failed
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+}
+
+/// `{base_path}/jp3/metadata`, where library.bin and fingerprints.json live.
+pub(crate) fn metadata_dir(base_path: &str) -> PathBuf {
+    Path::new(base_path).join(JP3_DIR).join(METADATA_DIR)
+}
+
+/// `{base_path}/jp3/music`, the root that song audio paths are relative to.
+pub(crate) fn music_dir(base_path: &str) -> PathBuf {
+    Path::new(base_path).join(JP3_DIR).join(MUSIC_DIR)
 }
 
 /// Maximum files per music bucket.
@@ -352,6 +366,8 @@ pub fn save_to_library(
     // Find current bucket and the highest file number used in it
     let (mut current_bucket, mut last_file_number) = get_current_bucket(&music_path)?;
 
+    let mut fingerprints = fingerprint_store::load(&metadata_path);
+
     let mut files_saved = 0u32;
     let mut duplicates_skipped = 0u32;
     let mut saved_song_ids: Vec<u32> = Vec::new();
@@ -443,7 +459,7 @@ pub fn save_to_library(
 
         // Copy file with new name. create_new fails if the file already exists,
         // so another song's audio can never be overwritten.
-        fs::File::open(source)
+        let size = fs::File::open(source)
             .and_then(|mut src| {
                 let mut dest = OpenOptions::new()
                     .write(true)
@@ -452,6 +468,16 @@ pub fn save_to_library(
                 std::io::copy(&mut src, &mut dest)
             })
             .map_err(|e| format!("Failed to copy to {}: {}", relative_path, e))?;
+
+        // Audio paths get reused after deletes, so always replace this path's old entry
+        match file_to_save.fingerprint.filter(|f| !f.is_empty()) {
+            Some(fingerprint) => {
+                fingerprints.insert(relative_path.clone(), FingerprintEntry { fingerprint, size });
+            }
+            None => {
+                fingerprints.remove(&relative_path);
+            }
+        }
 
         // Add song entry
         let title_string_id = string_table.add(title);
@@ -516,6 +542,10 @@ pub fn save_to_library(
         .map_err(|e| format!("Failed to write album table: {}", e))?;
     file.write_all(&song_table_bytes)
         .map_err(|e| format!("Failed to write song table: {}", e))?;
+
+    if files_saved > 0 {
+        fingerprint_store::save(&metadata_path, &fingerprints)?;
+    }
 
     Ok(SaveToLibraryResult {
         files_saved,

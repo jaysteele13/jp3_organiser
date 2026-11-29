@@ -94,7 +94,10 @@ export default function UploadFile({ libraryPath }) {
 
         {workflow.isProcessing && !stageLogic.shouldShowModeSelector && (
           <ProcessFile 
+            libraryPath={libraryPath}
             onStartReview={stageLogic.handleStartReview} 
+            onConfirmAll={stageLogic.handleConfirmAll}
+            onContinueToSave={workflow.completeReview}
           />
         )}
 
