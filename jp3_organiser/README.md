@@ -13,3 +13,6 @@ We must reload as there is a race condition where dev isn't finished loading the
 
 
 This sometimes means issues with styles and imports: `SyntaxError: Importing binding name 'default' cannot be resolved by star export entries.`
+
+---
+This App will aim to first utilise id3 metadta in audio files given. If all the data present does not give enough nutrition to the class, then we will source nutrition (data enhancement) from free music metadata APIs.
