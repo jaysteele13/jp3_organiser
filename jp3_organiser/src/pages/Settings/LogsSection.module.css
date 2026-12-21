@@ -1,0 +1,142 @@
+.logs {
+    --log-warn: #a06a00;
+    --log-error: #c0392b;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.running {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--sketch-border);
+}
+
+.runningTitle {
+    margin: 0 0 0.25rem;
+    font-size: 0.9rem;
+}
+
+.controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.sources {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.srOnly {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+}
+
+.check {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+}
+
+.select,
+.btn {
+    min-height: 28px;
+    padding: 0.2rem 0.5rem;
+    background-color: transparent;
+    border: 1px solid var(--sketch-border);
+    border-radius: 0;
+    color: var(--sketch-text);
+    font: inherit;
+    font-size: 0.85rem;
+}
+
+.btn {
+    cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+    background-color: var(--secondary);
+    color: var(--sketch-bg);
+}
+
+.btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.count {
+    margin: 0;
+    font-size: 0.75rem;
+    opacity: 0.7;
+}
+
+.list {
+    height: calc(100vh - var(--player-bar-height) - 16rem);
+    min-height: 200px;
+    overflow-y: auto;
+    margin: 0;
+    padding: 0.5rem;
+    list-style: none;
+    border: 1px solid var(--sketch-border);
+    font-family: monospace;
+    font-size: 0.8rem;
+}
+
+.empty {
+    opacity: 0.7;
+}
+
+.line {
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.1rem 0;
+}
+
+.warn {
+    color: var(--log-warn);
+}
+
+.error {
+    color: var(--log-error);
+    font-weight: 600;
+}
+
+.time,
+.level,
+.source {
+    flex-shrink: 0;
+    opacity: 0.75;
+}
+
+.level {
+    width: 3.5rem;
+}
+
+.source {
+    width: 5.5rem;
+}
+
+.badge {
+    flex-shrink: 0;
+    padding: 0 0.3rem;
+    border: 1px solid currentColor;
+    font-size: 0.7rem;
+}
+
+.message {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}

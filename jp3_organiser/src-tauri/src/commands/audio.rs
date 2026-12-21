@@ -15,6 +15,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::commands::library::{load_library, metadata_dir, music_dir};
+use crate::logging::file_name;
 use crate::models::{DuplicateInfo, DuplicateKind, ProcessedFilesResult, TrackedAudioFile};
 use crate::services::fingerprint_service::{process_audio_fingerprint, rate_limit_delay};
 use crate::services::fingerprint_store::{
@@ -41,10 +42,11 @@ pub async fn process_audio_files(app: tauri::AppHandle, file_paths: Vec<String>)
 
     for (index, file_path) in file_paths.into_iter().enumerate() {
         log::info!(
+            target: "jp3_fingerprint",
             "Processing file {}/{}: {}",
             index + 1,
             total_files,
-            file_path
+            file_name(Path::new(&file_path))
         );
 
         if index > 0 {
@@ -58,6 +60,7 @@ pub async fn process_audio_files(app: tauri::AppHandle, file_paths: Vec<String>)
     }
 
     log::info!(
+        target: "jp3_fingerprint",
         "Finished processing {} files",
         tracked_files.len()
     );
@@ -75,13 +78,13 @@ pub async fn process_audio_files(app: tauri::AppHandle, file_paths: Vec<String>)
 /// Recommended: wait 500ms between calls to stay under AcoustID's 3/sec limit.
 #[tauri::command]
 pub async fn process_single_audio_file(app: tauri::AppHandle, file_path: String) -> Result<TrackedAudioFile, String> {
-    log::info!("Processing single file: {}", file_path);
+    log::info!(target: "jp3_fingerprint", "Processing single file: {}", file_name(Path::new(&file_path)));
 
     let tracking_id = Uuid::new_v4().to_string();
     let tracked_file = TrackedAudioFile::new(tracking_id, file_path);
     let enriched = metadata_enrichment_service::enrich_with_genres(tracked_file, &GenreCache::default(), Some(&app)).await;
 
-    log::info!("Finished processing file: {}", enriched.file_name);
+    log::info!(target: "jp3_fingerprint", "Finished processing file: {}", enriched.file_name);
     Ok(enriched)
 }
 
@@ -202,6 +205,11 @@ pub async fn backfill_fingerprints(
                 store.insert(path.clone(), FingerprintEntry { fingerprint, size });
                 fingerprinted += 1;
             }
+            (None, Err(e)) => {
+                log::warn!(target: "jp3_fingerprint", "Could not read size of {}: {}", file_name(&audio_path), e);
+                failed += 1;
+            }
+            // fpcalc failures are already logged by the fingerprint service
             _ => failed += 1,
         }
     }
@@ -210,10 +218,17 @@ pub async fn backfill_fingerprints(
         fingerprint_store::save(&metadata_path, &store)?;
     }
 
+    let remaining = missing.len() as u32 - fingerprinted;
+    log::info!(
+        target: "jp3_fingerprint",
+        "Fingerprint backfill: {} fingerprinted, {} failed, {} remaining",
+        fingerprinted, failed, remaining
+    );
+
     Ok(BackfillResult {
         fingerprinted,
         failed,
-        remaining: missing.len() as u32 - fingerprinted,
+        remaining,
     })
 }
 

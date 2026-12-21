@@ -26,3 +26,4 @@ export { default as SongQueryInput } from './SongQueryInput';
 export { default as Header } from './Header';
 export { default as Navbar } from './Navbar';
 export { default as PlayerBar } from './PlayerBar';
+export { default as ProgressBar } from './ProgressBar';

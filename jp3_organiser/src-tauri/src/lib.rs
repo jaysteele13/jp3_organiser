@@ -26,6 +26,7 @@ pub mod models;
 pub mod services;
 mod genre_catalog;
 mod genre_review;
+mod logging;
 
 // Splash Function
 #[tauri::command]
@@ -106,9 +107,9 @@ use commands::{
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     dotenv().ok();
-    env_logger::init();
 
     tauri::Builder::default()
+        .plugin(logging::plugin())
         .manage(commands::audio::UploadGenreBatches::default())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_fs::init())

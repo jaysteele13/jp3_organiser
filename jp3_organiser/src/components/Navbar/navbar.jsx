@@ -1,6 +1,5 @@
 import { NavLink } from 'react-router-dom';
 import styles from './navbar.module.css';
-import ThemeSettings from '../ThemeSettings';
 
 const NAV_ITEMS = [
     { to: '/upload', label: 'Upload', icon: '↑' },
@@ -34,7 +33,14 @@ export default function Navbar({ isCollapsed }) {
             </div>
 
             <div className={styles.footer}>
-                <ThemeSettings isCollapsed={isCollapsed} />
+                <NavLink
+                    to="/settings"
+                    title="Settings"
+                    className={({ isActive }) => `${styles.navLink} ${isActive ? styles.active : ''}`}
+                >
+                    <span className={`${styles.icon} ${styles.cogIcon}`}>⚙</span>
+                    {!isCollapsed && <span className={styles.label}>Settings</span>}
+                </NavLink>
             </div>
         </nav>
     );

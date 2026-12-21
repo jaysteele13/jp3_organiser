@@ -100,8 +100,15 @@
     font-weight: 500;
 }
 
-/* Footer (Theme cog) */
+/* The ⚙ glyph renders smaller than the other nav icons */
+.cogIcon {
+    font-size: 1.35rem;
+}
+
+/* Footer (Settings link) */
 .footer {
+    display: flex;
+    flex-direction: column;
     padding-top: 0.5rem;
     border-top: 1px solid var(--sketch-border);
     margin-top: auto;

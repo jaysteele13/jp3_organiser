@@ -57,19 +57,19 @@ pub fn fingerprint_file(tracked_file: TrackedAudioFile) -> TrackedAudioFile {
     let mut file = tracked_file;
 
     if !SUPPORTED_EXTENSIONS.contains(&file.file_extension.as_str()) {
-        log::warn!("Unsupported file format: {}", file.file_extension);
+        log::warn!(target: "jp3_fingerprint", "Unsupported file format: {} ({})", file.file_extension, file.file_name);
         file.metadata_status = MetadataStatus::Error;
         file.error_message = Some(format!("Unsupported file format: .{}", file.file_extension));
         return file;
     }
 
-    log::info!("Fingerprinting file: {} (ext: {})", file.file_name, file.file_extension);
+    log::debug!(target: "jp3_fingerprint", "Fingerprinting file: {}", file.file_name);
 
     let audio_fingerprint =
         fingerprint_service::process_audio_fingerprint(&file.file_path, file.tracking_id.clone());
 
     if audio_fingerprint.fingerprint_status == MetadataStatus::Failed {
-        log::error!("Fingerprint processing failed for file: {}", file.file_path);
+        log::warn!(target: "jp3_fingerprint", "Fingerprint failed for {}", file.file_name);
         file.error_message = audio_fingerprint.error_message;
         return file;
     }
@@ -105,7 +105,7 @@ pub(crate) async fn lookup_metadata_with_genres(tracked_file: TrackedAudioFile, 
         duration_seconds,
     };
 
-    log::info!("Calling AcoustID API for file: {}", file.file_name);
+    log::debug!(target: "jp3_acoustid", "Looking up {} in AcoustID", file.file_name);
 
     match fingerprint_service::lookup_acoustid(&audio_fingerprint).await {
         Ok(result_json) => {
@@ -143,11 +143,18 @@ pub(crate) async fn lookup_metadata_with_genres(tracked_file: TrackedAudioFile, 
                     file.metadata = extracted_metadata;
                     file.metadata_source = MetadataSource::Fingerprint;
                     file.update_status();
-                    log::info!("Final metadata: {:?}", file.metadata);
+                    log::info!(
+                        target: "jp3_acoustid",
+                        "Matched {}: {:?} by {:?}",
+                        file.file_name,
+                        file.metadata.title,
+                        file.metadata.artist
+                    );
                 }
                 Err(e) => {
-                    log::error!(
-                        "Failed to extract metadata from AcoustID for file: {}: {}",
+                    log::warn!(
+                        target: "jp3_acoustid",
+                        "No usable AcoustID match for {}: {}",
                         file.file_name,
                         e
                     );
@@ -156,7 +163,7 @@ pub(crate) async fn lookup_metadata_with_genres(tracked_file: TrackedAudioFile, 
             }
         }
         Err(e) => {
-            log::error!("AcoustID lookup failed for file: {}: {}", file.file_name, e);
+            log::warn!(target: "jp3_acoustid", "AcoustID lookup failed for {}: {}", file.file_name, e);
             file.error_message = Some(format!("AcoustID lookup failed: {}", e));
         }
     }

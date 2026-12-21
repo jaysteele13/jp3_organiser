@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::sleep;
 
+use crate::logging::{file_name, http_line};
+
 /// Delay between API calls to be polite to Cover Art Archive
 const API_CALL_DELAY_MS: u64 = 500;
 
@@ -193,20 +195,11 @@ pub async fn fetch_and_save_album_cover(
 ) -> Result<FetchCoverResult, CoverArtError> {
     let filename = cover_filename(artist, album);
     
-    log::info!("[CoverArt] ========================================");
-    log::info!("[CoverArt] fetch_and_save_album_cover called");
-    log::info!("[CoverArt] Primary MBID: {}", mbid);
-    log::info!("[CoverArt] Fallback MBID: {:?}", fallback_mbid);
-    log::info!("[CoverArt] Artist: {}, Album: {}", artist, album);
-    log::info!("[CoverArt] Generated filename: {}", filename);
-    log::info!("[CoverArt] Covers dir: {:?}", covers_dir);
+    log::info!(target: "jp3_cover", "[CoverArt] Album cover for \"{}\" - \"{}\" (MBID {}, fallback {:?})", artist, album, mbid, fallback_mbid);
 
     // Rate limit
     sleep(Duration::from_millis(API_CALL_DELAY_MS)).await;
 
-    // Fetch cover art metadata from Cover Art Archive (primary MBID)
-    log::info!("[CoverArt] Step 1: Getting cover URL from API (primary MBID)...");
-    
     // Attempt 1: Cover Art Archive (Primary MBID)
     let caa_result = get_album_cover_url(mbid).await;
 
@@ -216,6 +209,7 @@ pub async fn fetch_and_save_album_cover(
             if let Some(fallback) = fallback_mbid {
                 if fallback != mbid {
                     log::info!(
+                        target: "jp3_cover",
                         "[CoverArt] Primary MBID {} returned NotFound, trying fallback MBID: {}",
                         mbid, fallback
                     );
@@ -234,13 +228,10 @@ pub async fn fetch_and_save_album_cover(
 
     // If Cover Art Archive succeeded, save the image
     match caa_result {
-        Ok(url) => {
-             log::info!("[CoverArt] Step 1 complete: Got URL from Cover Art Archive: {}", url);
-             save_cover_image(&url, covers_dir, &filename).await
-        },
+        Ok(url) => save_cover_image(&url, covers_dir, &filename).await,
         Err(e) => {
              // If all CAA attempts failed (or errored), try Deezer fallback
-             log::warn!("[CoverArt] Cover Art Archive failed: {}. Attempting Deezer fallback...", e);
+             log::warn!(target: "jp3_cover", "[CoverArt] Cover Art Archive failed: {}. Trying Deezer", e);
              fetch_and_save_deezer_album_cover(covers_dir, artist, album).await
         }
     }
@@ -264,19 +255,12 @@ pub async fn fetch_and_save_artist_cover(
     // Use "artist" as the second component for artist covers
     let filename = cover_filename(artist, "artist");
     
-    log::info!("[Deezer] ========================================");
-    log::info!("[Deezer] fetch_and_save_artist_cover called");
-    log::info!("[Deezer] Artist: {}", artist);
-    log::info!("[Deezer] Generated filename: {}", filename);
-    log::info!("[Deezer] Covers dir: {:?}", covers_dir);
+    log::info!(target: "jp3_cover", "[Deezer] Artist cover for \"{}\"", artist);
 
     // Rate limit
     sleep(Duration::from_millis(API_CALL_DELAY_MS)).await;
 
-    // Fetch artist cover URL from Deezer
-    log::info!("[Deezer] Step 1: Getting artist cover URL from Deezer API...");
     let cover_url = get_artist_cover_url(artist).await?;
-    log::info!("[Deezer] Step 1 complete: Got URL: {}", cover_url);
 
     // Download and save the image
     save_cover_image(&cover_url, covers_dir, &filename).await
@@ -289,25 +273,19 @@ async fn save_cover_image(
     filename: &str,
 ) -> Result<FetchCoverResult, CoverArtError> {
     // Download the image
-    log::info!("[CoverArt] Step 2: Downloading image...");
     let image_bytes = download_image(cover_url).await?;
-    log::info!("[CoverArt] Step 2 complete: Downloaded {} bytes", image_bytes.len());
 
-    // Save to file
-    log::info!("[CoverArt] Step 3: Saving to disk...");
     let cover_path = covers_dir.join(format!("{}.jpg", filename));
-    log::info!("[CoverArt] Saving to: {:?}", cover_path);
     
     std::fs::write(&cover_path, &image_bytes).map_err(|e| {
-        log::error!("[CoverArt] Failed to save cover art: {}", e);
+        log::error!(target: "jp3_cover", "[CoverArt] Failed to save {}: {}", file_name(&cover_path), e);
         CoverArtError::IoError(e.to_string())
     })?;
 
     let size = image_bytes.len() as u64;
     let path_str = cover_path.to_string_lossy().to_string();
 
-    log::info!("[CoverArt] Step 3 complete: Saved {} bytes to {}", size, path_str);
-    log::info!("[CoverArt] ========================================");
+    log::info!(target: "jp3_cover", "[CoverArt] Saved {} ({} bytes)", file_name(&cover_path), size);
 
     Ok(FetchCoverResult {
         path: path_str,
@@ -319,7 +297,7 @@ async fn save_cover_image(
 /// Prefers 500px, falls back to 250px, then large, then small.
 async fn get_album_cover_url(mbid: &str) -> Result<String, CoverArtError> {
     let api_url = format!("https://coverartarchive.org/release/{}", mbid);
-    log::info!("[CoverArt] Fetching cover art metadata from: {}", api_url);
+    log::info!(target: "jp3_cover", "{}", http_line("GET", &api_url));
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -333,39 +311,33 @@ async fn get_album_cover_url(mbid: &str) -> Result<String, CoverArtError> {
         .send()
         .await
         .map_err(|e| {
-            log::error!("[CoverArt] Failed to fetch cover art metadata: {}", e);
+            let e = e.without_url();
+            log::error!(target: "jp3_cover", "[CoverArt] Failed to fetch cover art metadata: {}", e);
             CoverArtError::RequestError(e.to_string())
         })?;
 
-    log::info!("[CoverArt] Response status: {}", response.status());
-
     // Handle 404 - no cover art available
     if response.status() == reqwest::StatusCode::NOT_FOUND {
-        log::info!("[CoverArt] No cover art found for MBID: {}", mbid);
+        log::info!(target: "jp3_cover", "[CoverArt] No cover art found for MBID: {}", mbid);
         return Err(CoverArtError::NotFound);
     }
 
     if !response.status().is_success() {
         let status = response.status();
-        log::error!("[CoverArt] Cover Art Archive returned status: {}", status);
+        log::error!(target: "jp3_cover", "[CoverArt] Cover Art Archive HTTP {}", status);
         return Err(CoverArtError::RequestError(format!("HTTP {}", status)));
     }
 
     let body_text = response.text().await.map_err(|e| {
-        log::error!("[CoverArt] Failed to read response body: {}", e);
+        let e = e.without_url();
+        log::error!(target: "jp3_cover", "[CoverArt] Failed to read response body: {}", e);
         CoverArtError::RequestError(e.to_string())
     })?;
-    
-    log::info!("[CoverArt] Response body length: {} bytes", body_text.len());
-    log::info!("[CoverArt] Response body preview: {}", &body_text.chars().take(200).collect::<String>());
 
     let cover_data: CoverArtAlbumResponse = serde_json::from_str(&body_text).map_err(|e| {
-        log::error!("[CoverArt] Failed to parse cover art response: {}", e);
-        log::error!("[CoverArt] Body was: {}", body_text);
+        log::error!(target: "jp3_cover", "[CoverArt] Failed to parse cover art response: {}", e);
         CoverArtError::ParseError(e.to_string())
     })?;
-
-    log::info!("[CoverArt] Parsed {} images from response", cover_data.images.len());
 
     // Find the front cover image
     let front_image = cover_data
@@ -374,14 +346,6 @@ async fn get_album_cover_url(mbid: &str) -> Result<String, CoverArtError> {
         .find(|img| img.front)
         .or_else(|| cover_data.images.first())
         .ok_or(CoverArtError::NotFound)?;
-
-    log::info!("[CoverArt] Found front image, checking thumbnails...");
-    log::info!("[CoverArt] Thumbnails - 500: {:?}, 250: {:?}, large: {:?}, small: {:?}", 
-        front_image.thumbnails.size_500,
-        front_image.thumbnails.size_250,
-        front_image.thumbnails.large,
-        front_image.thumbnails.small
-    );
 
     // Get the best available thumbnail (prefer 500, then 250, then large, then small)
     let thumbnail_url = front_image
@@ -393,7 +357,6 @@ async fn get_album_cover_url(mbid: &str) -> Result<String, CoverArtError> {
         .or(front_image.thumbnails.small.as_ref())
         .ok_or(CoverArtError::NotFound)?;
 
-    log::info!("[CoverArt] Selected thumbnail URL: {}", thumbnail_url);
     Ok(thumbnail_url.clone())
 }
 
@@ -404,7 +367,7 @@ async fn get_album_cover_url(mbid: &str) -> Result<String, CoverArtError> {
 async fn get_artist_cover_url(artist_name: &str) -> Result<String, CoverArtError> {
     let encoded_name = urlencoding::encode(artist_name);
     let api_url = format!("https://api.deezer.com/search/artist/?q={}", encoded_name);
-    log::info!("[Deezer] Fetching artist image from: {}", api_url);
+    log::info!(target: "jp3_cover", "{}", http_line("GET", &api_url));
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -418,39 +381,35 @@ async fn get_artist_cover_url(artist_name: &str) -> Result<String, CoverArtError
         .send()
         .await
         .map_err(|e| {
-            log::error!("[Deezer] Failed to fetch artist image: {}", e);
+            let e = e.without_url();
+            log::error!(target: "jp3_cover", "[Deezer] Failed to fetch artist image: {}", e);
             CoverArtError::RequestError(e.to_string())
         })?;
 
-    log::info!("[Deezer] Response status: {}", response.status());
-
     if !response.status().is_success() {
         let status = response.status();
-        log::error!("[Deezer] Deezer returned status: {}", status);
+        log::error!(target: "jp3_cover", "[Deezer] HTTP {}", status);
         return Err(CoverArtError::RequestError(format!("HTTP {}", status)));
     }
 
     let body_text = response.text().await.map_err(|e| {
-        log::error!("[Deezer] Failed to read response body: {}", e);
+        let e = e.without_url();
+        log::error!(target: "jp3_cover", "[Deezer] Failed to read response body: {}", e);
         CoverArtError::RequestError(e.to_string())
     })?;
 
-    log::info!("[Deezer] Response body length: {} bytes", body_text.len());
-    log::info!("[Deezer] Response body preview: {}", &body_text.chars().take(300).collect::<String>());
-
     let search_result: DeezerSearchResponse = serde_json::from_str(&body_text).map_err(|e| {
-        log::error!("[Deezer] Failed to parse search response: {}", e);
-        log::error!("[Deezer] Body was: {}", body_text);
+        log::error!(target: "jp3_cover", "[Deezer] Failed to parse search response: {}", e);
         CoverArtError::ParseError(e.to_string())
     })?;
 
     // Take the first result (best match)
     let artist = search_result.data.first().ok_or_else(|| {
-        log::info!("[Deezer] No artist found for: {}", artist_name);
+        log::info!(target: "jp3_cover", "[Deezer] No artist found for: {}", artist_name);
         CoverArtError::NotFound
     })?;
 
-    log::info!("[Deezer] Found artist: {}", artist.name);
+    log::debug!(target: "jp3_cover", "[Deezer] Found artist: {}", artist.name);
 
     // Prefer picture_big (500x500), then picture_xl (1000x1000), then picture_medium (250x250)
     let thumbnail_url = artist
@@ -459,17 +418,16 @@ async fn get_artist_cover_url(artist_name: &str) -> Result<String, CoverArtError
         .or(artist.picture_xl.as_ref())
         .or(artist.picture_medium.as_ref())
         .ok_or_else(|| {
-            log::error!("[Deezer] No picture URLs found for artist: {}", artist_name);
+            log::warn!(target: "jp3_cover", "[Deezer] No picture URLs found for artist: {}", artist_name);
             CoverArtError::NotFound
         })?;
 
-    log::info!("[Deezer] Selected thumbnail URL: {}", thumbnail_url);
     Ok(thumbnail_url.clone())
 }
 
 /// Download image bytes from a URL.
 async fn download_image(url: &str) -> Result<Vec<u8>, CoverArtError> {
-    log::info!("[CoverArt] Downloading image from: {}", url);
+    log::info!(target: "jp3_cover", "{}", http_line("GET", url));
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
@@ -483,14 +441,13 @@ async fn download_image(url: &str) -> Result<Vec<u8>, CoverArtError> {
         .send()
         .await
         .map_err(|e| {
-            log::error!("[CoverArt] Failed to download image: {}", e);
+            let e = e.without_url();
+            log::error!(target: "jp3_cover", "[CoverArt] Failed to download image: {}", e);
             CoverArtError::RequestError(e.to_string())
         })?;
 
-    log::info!("[CoverArt] Download response status: {}", response.status());
-
     if !response.status().is_success() {
-        log::error!("[CoverArt] Download failed with status: {}", response.status());
+        log::error!(target: "jp3_cover", "[CoverArt] Image download HTTP {}", response.status());
         return Err(CoverArtError::RequestError(format!(
             "HTTP {}",
             response.status()
@@ -498,11 +455,11 @@ async fn download_image(url: &str) -> Result<Vec<u8>, CoverArtError> {
     }
 
     let bytes = response.bytes().await.map_err(|e| {
-        log::error!("[CoverArt] Failed to read image bytes: {}", e);
+        let e = e.without_url();
+        log::error!(target: "jp3_cover", "[CoverArt] Failed to read image bytes: {}", e);
         CoverArtError::RequestError(e.to_string())
     })?;
 
-    log::info!("[CoverArt] Downloaded {} bytes successfully", bytes.len());
     Ok(bytes.to_vec())
 }
 
@@ -538,10 +495,7 @@ pub async fn fetch_and_save_deezer_album_cover(
 ) -> Result<FetchCoverResult, CoverArtError> {
     let filename = cover_filename(artist, album);
 
-    log::info!("[Deezer] ========================================");
-    log::info!("[Deezer] fetch_and_save_deezer_album_cover called");
-    log::info!("[Deezer] Artist: {}, Album: {}", artist, album);
-    log::info!("[Deezer] Generated filename: {}", filename);
+    log::info!(target: "jp3_cover", "[Deezer] Album cover for \"{}\" - \"{}\"", artist, album);
 
     // Rate limit
     sleep(Duration::from_millis(API_CALL_DELAY_MS)).await;
@@ -550,7 +504,7 @@ pub async fn fetch_and_save_deezer_album_cover(
     let query = format!("artist:\"{}\"album:\"{}\"", artist, album);
     let encoded_query = urlencoding::encode(&query);
     let api_url = format!("https://api.deezer.com/search?q={}", encoded_query);
-    log::info!("[Deezer] Fetching album cover from: {}", api_url);
+    log::info!(target: "jp3_cover", "{}", http_line("GET", &api_url));
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -564,35 +518,31 @@ pub async fn fetch_and_save_deezer_album_cover(
         .send()
         .await
         .map_err(|e| {
-            log::error!("[Deezer] Failed to fetch album cover: {}", e);
+            let e = e.without_url();
+            log::error!(target: "jp3_cover", "[Deezer] Failed to fetch album cover: {}", e);
             CoverArtError::RequestError(e.to_string())
         })?;
 
-    log::info!("[Deezer] Response status: {}", response.status());
-
     if !response.status().is_success() {
         let status = response.status();
-        log::error!("[Deezer] Deezer returned status: {}", status);
+        log::error!(target: "jp3_cover", "[Deezer] HTTP {}", status);
         return Err(CoverArtError::RequestError(format!("HTTP {}", status)));
     }
 
     let body_text = response.text().await.map_err(|e| {
-        log::error!("[Deezer] Failed to read response body: {}", e);
+        let e = e.without_url();
+        log::error!(target: "jp3_cover", "[Deezer] Failed to read response body: {}", e);
         CoverArtError::RequestError(e.to_string())
     })?;
 
-    log::info!("[Deezer] Response body length: {} bytes", body_text.len());
-    log::info!("[Deezer] Response body preview: {}", &body_text.chars().take(300).collect::<String>());
-
     let search_result: DeezerAlbumSearchResponse = serde_json::from_str(&body_text).map_err(|e| {
-        log::error!("[Deezer] Failed to parse album search response: {}", e);
-        log::error!("[Deezer] Body was: {}", body_text);
+        log::error!(target: "jp3_cover", "[Deezer] Failed to parse album search response: {}", e);
         CoverArtError::ParseError(e.to_string())
     })?;
 
     // Take the first result
     let item = search_result.data.first().ok_or_else(|| {
-        log::info!("[Deezer] No album results found for: {} - {}", artist, album);
+        log::info!(target: "jp3_cover", "[Deezer] No album results found for: {} - {}", artist, album);
         CoverArtError::NotFound
     })?;
 
@@ -602,11 +552,9 @@ pub async fn fetch_and_save_deezer_album_cover(
         .or(item.album.cover_xl.as_ref())
         .or(item.album.cover_medium.as_ref())
         .ok_or_else(|| {
-            log::error!("[Deezer] No cover URLs found for album: {} - {}", artist, album);
+            log::warn!(target: "jp3_cover", "[Deezer] No cover URLs found for album: {} - {}", artist, album);
             CoverArtError::NotFound
         })?;
-
-    log::info!("[Deezer] Selected album cover URL: {}", cover_url);
 
     // Download and save the image
     save_cover_image(cover_url, covers_dir, &filename).await
@@ -765,8 +713,9 @@ fn merge_candidates(sources: Vec<Vec<CoverCandidate>>) -> Vec<CoverCandidate> {
 
 /// GET a URL and return the response body as text.
 async fn fetch_text(url: &str) -> Result<String, CoverArtError> {
-    let request_error = |e: reqwest::Error| CoverArtError::RequestError(e.to_string());
+    let request_error = |e: reqwest::Error| CoverArtError::RequestError(e.without_url().to_string());
 
+    log::info!(target: "jp3_cover", "{}", http_line("GET", url));
     let response = reqwest::Client::new()
         .get(url)
         .header("User-Agent", "JP3Organiser/1.0")
@@ -787,7 +736,7 @@ async fn fetch_candidates(url: &str, parse: impl Fn(&str) -> Vec<CoverCandidate>
     match fetch_text(url).await {
         Ok(body) => parse(&body),
         Err(e) => {
-            log::warn!("[CoverArt] Candidate search failed for {}: {}", url, e);
+            log::warn!(target: "jp3_cover", "[CoverArt] Candidate search failed ({}): {}", http_line("GET", url), e);
             Vec::new()
         }
     }

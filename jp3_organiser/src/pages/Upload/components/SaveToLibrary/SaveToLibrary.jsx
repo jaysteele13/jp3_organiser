@@ -19,8 +19,10 @@
  */
 
 import React, { useState, useCallback, useMemo } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { saveToLibrary, saveToPlaylist, addSongsToPlaylist, addLibrarySongsToPlaylist, MetadataStatus, setMbids, hasMbid, searchAlbumMbidsBatch, setArtistMbid } from '../../../../services';
 import { removeAlbumNotFound, removeArtistNotFound } from '../../../../services/coverArtNotFoundStore';
+import { jobStore } from '../../../../services/jobStore';
 import { useUploadCache } from '../../../../hooks';
 import { invalidateLibraryCache } from '../../../../hooks/libraryCache';
 import { UPLOAD_MODE, groupMatches } from '../../../../utils';
@@ -127,12 +129,19 @@ export default function SaveToLibrary({ libraryPath, workflow, toast }) {
     
     // Search MusicBrainz for albums without cached MBIDs
     let searchResults = [];
+    const jobId = jobStore.start({ kind: 'cover', label: 'Finding album covers', total: queries.length });
+    let unlisten = () => {};
     try {
+      unlisten = await listen('cover-batch-progress', ({ payload }) =>
+        jobStore.update(jobId, { done: payload.done, failed: payload.failed }));
       searchResults = await searchAlbumMbidsBatch(queries);
     } catch (err) {
       console.error('[SaveToLibrary] MusicBrainz batch search failed:', err);
       // Fall back to AcoustID MBIDs only
       searchResults = queries.map(() => ({ found: false }));
+    } finally {
+      unlisten();
+      jobStore.finish(jobId);
     }
 
     // Build entries for mbidStore, preferring MusicBrainz results

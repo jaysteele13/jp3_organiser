@@ -53,9 +53,10 @@ pub(crate) async fn lookup_genres(id: &str, entity: &str) -> Result<Vec<GenreVot
         return Err("MusicBrainz is rate limiting this IP; skipping genre lookup".into());
     }
     enforce_rate_limit().await;
+    log::info!(target: "jp3_genre", "HTTP GET musicbrainz.org/ws/2/{entity}/{id}");
     let response = client.get(format!("https://musicbrainz.org/ws/2/{entity}/{id}"))
         .query(&[("inc", "genres"), ("fmt", "json")])
-        .send().await.map_err(|error| error.to_string())?;
+        .send().await.map_err(|error| error.without_url().to_string())?;
     log::debug!(target: "jp3_genre", "MusicBrainz response entity={entity} mbid={id} status={}", response.status().as_u16());
     if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
         start_cooldown(&response);
@@ -64,8 +65,8 @@ pub(crate) async fn lookup_genres(id: &str, entity: &str) -> Result<Vec<GenreVot
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(Vec::new());
     }
-    let body: GenreResponse = response.error_for_status().map_err(|error| error.to_string())?
-        .json().await.map_err(|error| error.to_string())?;
+    let body: GenreResponse = response.error_for_status().map_err(|error| error.without_url().to_string())?
+        .json().await.map_err(|error| error.without_url().to_string())?;
     log::debug!(target: "jp3_genre", "MusicBrainz genres entity={entity} mbid={id} votes={:?} secondary_types={:?}", body.genres, body.secondary_types);
     if release_group && body.secondary_types.iter().any(|kind| kind.eq_ignore_ascii_case("compilation")) {
         log::debug!(target: "jp3_genre", "Skipping compilation release group mbid={id}");
@@ -255,7 +256,8 @@ pub async fn search_release(
     artist: &str,
     album: &str,
 ) -> Result<Option<ReleaseSearchResult>, MusicBrainzError> {
-    log::info!(
+    log::debug!(
+        target: "jp3_cover",
         "[MusicBrainz] Searching for release - artist: \"{}\", album: \"{}\"",
         artist,
         album
@@ -275,7 +277,8 @@ pub async fn search_release(
         escaped_artist, escaped_album
     );
 
-    log::debug!("[MusicBrainz] Query: {}", query);
+    log::debug!(target: "jp3_cover", "[MusicBrainz] Query: {}", query);
+    log::info!(target: "jp3_cover", "HTTP GET musicbrainz.org/ws/2/release");
 
     let response = client
         .get("https://musicbrainz.org/ws/2/release")
@@ -287,50 +290,47 @@ pub async fn search_release(
         .send()
         .await
         .map_err(|e| {
-            log::error!("[MusicBrainz] Request failed: {}", e);
+            let e = e.without_url();
+            log::error!(target: "jp3_cover", "[MusicBrainz] Request failed: {}", e);
             MusicBrainzError::RequestError(e.to_string())
         })?;
 
     let status = response.status();
-    log::info!("[MusicBrainz] Response status: {}", status);
+    log::debug!(target: "jp3_cover", "[MusicBrainz] Response status: {}", status);
 
     // Handle rate limiting (503)
     if status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
-        log::error!("[MusicBrainz] Rate limit exceeded (503)");
+        log::warn!(target: "jp3_cover", "[MusicBrainz] HTTP 503: rate limited");
         start_cooldown(&response);
         return Err(MusicBrainzError::RateLimitExceeded);
     }
 
     if !status.is_success() {
-        log::error!("[MusicBrainz] Request failed with status: {}", status);
+        log::error!(target: "jp3_cover", "[MusicBrainz] HTTP {}", status);
         return Err(MusicBrainzError::RequestError(format!("HTTP {}", status)));
     }
 
     let body = response.text().await.map_err(|e| {
-        log::error!("[MusicBrainz] Failed to read response body: {}", e);
+        let e = e.without_url();
+        log::error!(target: "jp3_cover", "[MusicBrainz] Failed to read response body: {}", e);
         MusicBrainzError::RequestError(e.to_string())
     })?;
 
-    log::debug!(
-        "[MusicBrainz] Response body preview: {}",
-        &body.chars().take(500).collect::<String>()
-    );
-
     let search_response: MusicBrainzSearchResponse =
         serde_json::from_str(&body).map_err(|e| {
-            log::error!("[MusicBrainz] Failed to parse response: {}", e);
+            log::error!(target: "jp3_cover", "[MusicBrainz] Failed to parse response: {}", e);
             MusicBrainzError::ParseError(e.to_string())
         })?;
 
     let releases = match search_response.releases {
         Some(releases) if !releases.is_empty() => releases,
         _ => {
-            log::info!("[MusicBrainz] No releases found for query");
+            log::info!(target: "jp3_cover", "[MusicBrainz] No release found for \"{}\" - \"{}\"", artist, album);
             return Ok(None);
         }
     };
 
-    log::info!("[MusicBrainz] Found {} releases", releases.len());
+    log::debug!(target: "jp3_cover", "[MusicBrainz] Found {} releases", releases.len());
 
     // Get the first (best) result
     let best = &releases[0];
@@ -349,6 +349,7 @@ pub async fn search_release(
     };
 
     log::info!(
+        target: "jp3_cover",
         "[MusicBrainz] Best match: \"{}\" by {:?} (score: {}, MBID: {})",
         result.title,
         result.artist,
@@ -366,35 +367,43 @@ pub async fn search_release(
 ///
 /// # Arguments
 /// * `queries` - List of (artist, album) tuples to search
+/// * `on_progress` - Called after each query with (done, failed) so far
 ///
 /// # Returns
 /// * Vector of Optional results (None if not found, Some if found)
 pub async fn search_releases_batch(
     queries: &[(String, String)],
+    mut on_progress: impl FnMut(usize, usize),
 ) -> Vec<Option<ReleaseSearchResult>> {
     log::info!(
+        target: "jp3_cover",
         "[MusicBrainz] Batch searching {} releases",
         queries.len()
     );
 
     let mut results = Vec::with_capacity(queries.len());
+    let mut failed = 0;
 
     for (artist, album) in queries {
         match search_release(artist, album).await {
             Ok(result) => results.push(result),
             Err(e) => {
                 log::warn!(
+                    target: "jp3_cover",
                     "[MusicBrainz] Search failed for \"{}\" - \"{}\": {}",
                     artist,
                     album,
                     e
                 );
+                failed += 1;
                 results.push(None);
             }
         }
+        on_progress(results.len(), failed);
     }
 
     log::info!(
+        target: "jp3_cover",
         "[MusicBrainz] Batch complete: {} found, {} not found",
         results.iter().filter(|r| r.is_some()).count(),
         results.iter().filter(|r| r.is_none()).count()

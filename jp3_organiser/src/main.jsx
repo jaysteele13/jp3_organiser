@@ -4,7 +4,9 @@ import { BrowserRouter } from "react-router-dom";
 import "./styles/global.css";
 import App from "./App";
 import { loadThemes, applyTheme } from "./services/themeService";
+import { startDevLogCapture } from "./services/devLogStore";
 
+startDevLogCapture();
 loadThemes().then(applyTheme);
 
 ReactDOM.createRoot(document.getElementById("root")).render(

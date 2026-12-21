@@ -11,6 +11,9 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use tauri::Emitter;
+
+use crate::logging::file_name;
 
 use crate::services::cover_art_service::{self, CoverCandidate, CoverKind};
 use crate::services::musicbrainz_service;
@@ -61,7 +64,8 @@ pub async fn fetch_album_cover(
     mbid: String,
     fallback_mbid: Option<String>,
 ) -> Result<FetchCoverResult, String> {
-    log::info!(
+    log::debug!(
+        target: "jp3_cover",
         "fetch_album_cover called: artist=\"{}\", album=\"{}\", mbid={}, fallback_mbid={:?}",
         artist,
         album,
@@ -73,7 +77,7 @@ pub async fn fetch_album_cover(
 
     // Check if already cached (using artist+album hash)
     if let Some(path) = cover_art_service::get_cover_path_by_name(&albums_dir, &artist, &album) {
-        log::info!("Album cover already cached: {}", path);
+        log::debug!(target: "jp3_cover", "Album cover already cached: {}", file_name(Path::new(&path)));
         return Ok(FetchCoverResult {
             success: true,
             path: Some(path),
@@ -85,7 +89,7 @@ pub async fn fetch_album_cover(
     // Ensure albums directory exists
     if !albums_dir.exists() {
         std::fs::create_dir_all(&albums_dir).map_err(|e| {
-            log::error!("Failed to create albums directory: {}", e);
+            log::error!(target: "jp3_cover", "Failed to create albums directory: {}", e);
             format!("Failed to create albums directory: {}", e)
         })?;
     }
@@ -105,7 +109,7 @@ pub async fn fetch_album_cover(
             was_cached: false,
         }),
         Err(cover_art_service::CoverArtError::NotFound) => {
-            log::info!("No album cover art available for MBID: {}", mbid);
+            log::info!(target: "jp3_cover", "No album cover art available for MBID: {}", mbid);
             Ok(FetchCoverResult {
                 success: false,
                 path: None,
@@ -114,7 +118,7 @@ pub async fn fetch_album_cover(
             })
         }
         Err(e) => {
-            log::error!("Failed to fetch album cover art: {}", e);
+            log::error!(target: "jp3_cover", "Failed to fetch album cover art: {}", e);
             Ok(FetchCoverResult {
                 success: false,
                 path: None,
@@ -140,7 +144,8 @@ pub async fn fetch_artist_cover(
     base_path: String,
     artist: String,
 ) -> Result<FetchCoverResult, String> {
-    log::info!(
+    log::debug!(
+        target: "jp3_cover",
         "fetch_artist_cover called: artist=\"{}\"",
         artist,
     );
@@ -149,7 +154,7 @@ pub async fn fetch_artist_cover(
 
     // Check if already cached (using artist hash - we use "artist" as the album component)
     if let Some(path) = cover_art_service::get_cover_path_by_name(&artists_dir, &artist, "artist") {
-        log::info!("Artist cover already cached: {}", path);
+        log::debug!(target: "jp3_cover", "Artist cover already cached: {}", file_name(Path::new(&path)));
         return Ok(FetchCoverResult {
             success: true,
             path: Some(path),
@@ -161,7 +166,7 @@ pub async fn fetch_artist_cover(
     // Ensure artists directory exists
     if !artists_dir.exists() {
         std::fs::create_dir_all(&artists_dir).map_err(|e| {
-            log::error!("Failed to create artists directory: {}", e);
+            log::error!(target: "jp3_cover", "Failed to create artists directory: {}", e);
             format!("Failed to create artists directory: {}", e)
         })?;
     }
@@ -175,7 +180,7 @@ pub async fn fetch_artist_cover(
             was_cached: false,
         }),
         Err(cover_art_service::CoverArtError::NotFound) => {
-            log::info!("No artist cover art available for: {}", artist);
+            log::info!(target: "jp3_cover", "No artist cover art available for: {}", artist);
             Ok(FetchCoverResult {
                 success: false,
                 path: None,
@@ -184,7 +189,7 @@ pub async fn fetch_artist_cover(
             })
         }
         Err(e) => {
-            log::error!("Failed to fetch artist cover art: {}", e);
+            log::error!(target: "jp3_cover", "Failed to fetch artist cover art: {}", e);
             Ok(FetchCoverResult {
                 success: false,
                 path: None,
@@ -210,7 +215,8 @@ pub async fn fetch_deezer_album_cover(
     artist: String,
     album: String,
 ) -> Result<FetchCoverResult, String> {
-    log::info!(
+    log::debug!(
+        target: "jp3_cover",
         "fetch_deezer_album_cover called: artist=\"{}\", album=\"{}\"",
         artist,
         album
@@ -220,7 +226,7 @@ pub async fn fetch_deezer_album_cover(
 
     // Check if already cached (using artist+album hash)
     if let Some(path) = cover_art_service::get_cover_path_by_name(&albums_dir, &artist, &album) {
-        log::info!("Album cover already cached (Deezer fallback): {}", path);
+        log::debug!(target: "jp3_cover", "Album cover already cached (Deezer fallback): {}", file_name(Path::new(&path)));
         return Ok(FetchCoverResult {
             success: true,
             path: Some(path),
@@ -232,7 +238,7 @@ pub async fn fetch_deezer_album_cover(
     // Ensure albums directory exists
     if !albums_dir.exists() {
         std::fs::create_dir_all(&albums_dir).map_err(|e| {
-            log::error!("Failed to create albums directory: {}", e);
+            log::error!(target: "jp3_cover", "Failed to create albums directory: {}", e);
             format!("Failed to create albums directory: {}", e)
         })?;
     }
@@ -250,7 +256,7 @@ pub async fn fetch_deezer_album_cover(
             was_cached: false,
         }),
         Err(cover_art_service::CoverArtError::NotFound) => {
-            log::info!("No Deezer album cover available for: {} - {}", artist, album);
+            log::info!(target: "jp3_cover", "No Deezer album cover available for: {} - {}", artist, album);
             Ok(FetchCoverResult {
                 success: false,
                 path: None,
@@ -259,7 +265,7 @@ pub async fn fetch_deezer_album_cover(
             })
         }
         Err(e) => {
-            log::error!("Failed to fetch Deezer album cover: {}", e);
+            log::error!(target: "jp3_cover", "Failed to fetch Deezer album cover: {}", e);
             Ok(FetchCoverResult {
                 success: false,
                 path: None,
@@ -325,7 +331,7 @@ pub fn read_album_cover(
     }
 
     std::fs::read(&cover_path).map_err(|e| {
-        log::error!("Failed to read cover file: {}", e);
+        log::error!(target: "jp3_cover", "Failed to read cover file: {}", e);
         format!("Failed to read cover: {}", e)
     })
 }
@@ -354,7 +360,7 @@ pub fn read_artist_cover(
     }
 
     std::fs::read(&cover_path).map_err(|e| {
-        log::error!("Failed to read artist cover file: {}", e);
+        log::error!(target: "jp3_cover", "Failed to read artist cover file: {}", e);
         format!("Failed to read artist cover: {}", e)
     })
 }
@@ -393,7 +399,8 @@ pub struct SearchReleaseMbidResult {
 /// Multiple concurrent calls will be queued automatically.
 #[tauri::command]
 pub async fn search_album_mbid(artist: String, album: String) -> SearchReleaseMbidResult {
-    log::info!(
+    log::debug!(
+        target: "jp3_cover",
         "search_album_mbid called: artist=\"{}\", album=\"{}\"",
         artist,
         album
@@ -402,6 +409,7 @@ pub async fn search_album_mbid(artist: String, album: String) -> SearchReleaseMb
     match musicbrainz_service::search_release(&artist, &album).await {
         Ok(Some(result)) => {
             log::info!(
+                target: "jp3_cover",
                 "Found release: \"{}\" by {:?} (MBID: {}, score: {})",
                 result.title,
                 result.artist,
@@ -417,7 +425,7 @@ pub async fn search_album_mbid(artist: String, album: String) -> SearchReleaseMb
             }
         }
         Ok(None) => {
-            log::info!("No release found for \"{}\" - \"{}\"", artist, album);
+            log::info!(target: "jp3_cover", "No release found for \"{}\" - \"{}\"", artist, album);
             SearchReleaseMbidResult {
                 found: false,
                 mbid: None,
@@ -427,7 +435,7 @@ pub async fn search_album_mbid(artist: String, album: String) -> SearchReleaseMb
             }
         }
         Err(e) => {
-            log::error!("Search failed: {}", e);
+            log::error!(target: "jp3_cover", "Search failed: {}", e);
             SearchReleaseMbidResult {
                 found: false,
                 mbid: None,
@@ -449,12 +457,15 @@ pub async fn search_album_mbid(artist: String, album: String) -> SearchReleaseMb
 /// * `queries` - Array of {artist, album} objects to search
 ///
 /// # Returns
-/// Array of results in the same order as input queries
+/// Array of results in the same order as input queries.
+/// Emits `cover-batch-progress` `{ done, total, failed }` after each query.
 #[tauri::command]
 pub async fn search_album_mbids_batch(
+    app: tauri::AppHandle,
     queries: Vec<AlbumQuery>,
 ) -> Vec<SearchReleaseMbidResult> {
     log::info!(
+        target: "jp3_cover",
         "search_album_mbids_batch called with {} queries",
         queries.len()
     );
@@ -464,7 +475,11 @@ pub async fn search_album_mbids_batch(
         .map(|q| (q.artist, q.album))
         .collect();
 
-    let results = musicbrainz_service::search_releases_batch(&query_tuples).await;
+    let total = query_tuples.len();
+    let results = musicbrainz_service::search_releases_batch(&query_tuples, |done, failed| {
+        let _ = app.emit("cover-batch-progress", CoverBatchProgress { done, total, failed });
+    })
+    .await;
 
     results
         .into_iter()
@@ -492,6 +507,13 @@ pub async fn search_album_mbids_batch(
 pub struct AlbumQuery {
     pub artist: String,
     pub album: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CoverBatchProgress {
+    done: usize,
+    total: usize,
+    failed: usize,
 }
 
 /// Result of clearing cover cache
@@ -625,7 +647,7 @@ pub fn remove_cover(
 /// * `base_path` - Library base path
 #[tauri::command]
 pub fn clear_cover_cache(base_path: String) -> ClearCoverCacheResult {
-    log::info!("clear_cover_cache called for base_path: {}", base_path);
+    log::info!(target: "jp3_cover", "Clearing cover cache");
 
     let albums_dir = Path::new(&base_path).join("jp3").join("assets").join("albums");
     let artists_dir = Path::new(&base_path).join("jp3").join("assets").join("artists");
@@ -646,10 +668,10 @@ pub fn clear_cover_cache(base_path: String) -> ClearCoverCacheResult {
                                     match std::fs::remove_file(&path) {
                                         Ok(_) => {
                                             albums_cleared += 1;
-                                            log::debug!("Removed album cover: {:?}", path);
+                                            log::debug!(target: "jp3_cover", "Removed album cover: {}", file_name(&path));
                                         }
                                         Err(e) => {
-                                            log::error!("Failed to remove album cover {:?}: {}", path, e);
+                                            log::error!(target: "jp3_cover", "Failed to remove album cover {}: {}", file_name(&path), e);
                                             return ClearCoverCacheResult {
                                                 success: false,
                                                 albums_cleared: 0,
@@ -663,10 +685,10 @@ pub fn clear_cover_cache(base_path: String) -> ClearCoverCacheResult {
                         }
                     }
                 }
-                log::info!("Cleared {} album covers from {:?}", albums_cleared, albums_dir);
+                log::info!(target: "jp3_cover", "Cleared {} album covers", albums_cleared);
             }
             Err(e) => {
-                log::error!("Failed to read albums directory {:?}: {}", albums_dir, e);
+                log::error!(target: "jp3_cover", "Failed to read albums directory: {}", e);
                 return ClearCoverCacheResult {
                     success: false,
                     albums_cleared: 0,
@@ -676,7 +698,7 @@ pub fn clear_cover_cache(base_path: String) -> ClearCoverCacheResult {
             }
         }
     } else {
-        log::info!("Albums directory does not exist: {:?}", albums_dir);
+        log::info!(target: "jp3_cover", "No albums cover directory yet");
     }
 
     // Clear artist covers
@@ -692,10 +714,10 @@ pub fn clear_cover_cache(base_path: String) -> ClearCoverCacheResult {
                                     match std::fs::remove_file(&path) {
                                         Ok(_) => {
                                             artists_cleared += 1;
-                                            log::debug!("Removed artist cover: {:?}", path);
+                                            log::debug!(target: "jp3_cover", "Removed artist cover: {}", file_name(&path));
                                         }
                                         Err(e) => {
-                                            log::error!("Failed to remove artist cover {:?}: {}", path, e);
+                                            log::error!(target: "jp3_cover", "Failed to remove artist cover {}: {}", file_name(&path), e);
                                             return ClearCoverCacheResult {
                                                 success: false,
                                                 albums_cleared,
@@ -709,10 +731,10 @@ pub fn clear_cover_cache(base_path: String) -> ClearCoverCacheResult {
                         }
                     }
                 }
-                log::info!("Cleared {} artist covers from {:?}", artists_cleared, artists_dir);
+                log::info!(target: "jp3_cover", "Cleared {} artist covers", artists_cleared);
             }
             Err(e) => {
-                log::error!("Failed to read artists directory {:?}: {}", artists_dir, e);
+                log::error!(target: "jp3_cover", "Failed to read artists directory: {}", e);
                 return ClearCoverCacheResult {
                     success: false,
                     albums_cleared,
@@ -722,7 +744,7 @@ pub fn clear_cover_cache(base_path: String) -> ClearCoverCacheResult {
             }
         }
     } else {
-        log::info!("Artists directory does not exist: {:?}", artists_dir);
+        log::info!(target: "jp3_cover", "No artists cover directory yet");
     }
 
     // Uploaded playlist pictures are cleared too, so playlists go back to their song covers
@@ -731,13 +753,13 @@ pub fn clear_cover_cache(base_path: String) -> ClearCoverCacheResult {
         let path = entry.path();
         if path.extension().is_some_and(|extension| extension == "jpg") {
             if let Err(e) = std::fs::remove_file(&path) {
-                log::warn!("Failed to remove playlist cover {:?}: {}", path, e);
+                log::warn!(target: "jp3_cover", "Failed to remove playlist cover {}: {}", file_name(&path), e);
             }
         }
     }
 
     let total_cleared = albums_cleared + artists_cleared;
-    log::info!("Cover cache clear complete: {} total files cleared", total_cleared);
+    log::info!(target: "jp3_cover", "Cover cache clear complete: {} total files cleared", total_cleared);
 
     ClearCoverCacheResult {
         success: true,
