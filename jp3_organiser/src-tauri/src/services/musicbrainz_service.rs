@@ -43,9 +43,10 @@ pub(crate) fn select_genre(votes: &[GenreVote]) -> Option<&'static str> {
         .map(|(_, std::cmp::Reverse(id))| id)
 }
 
-pub(crate) async fn lookup_genres(id: &str, release_group: bool) -> Result<Vec<GenreVote>, String> {
+/// `entity` is a MusicBrainz entity type such as "artist" or "release-group".
+pub(crate) async fn lookup_genres(id: &str, entity: &str) -> Result<Vec<GenreVote>, String> {
     let id = uuid::Uuid::parse_str(id).map_err(|error| error.to_string())?;
-    let entity = if release_group { "release-group" } else { "recording" };
+    let release_group = entity == "release-group";
     let client = build_client().map_err(|error| error.to_string())?;
     log::debug!(target: "jp3_genre", "MusicBrainz lookup entity={entity} mbid={id}");
     if !cooldown_remaining().is_zero() {
@@ -60,7 +61,7 @@ pub(crate) async fn lookup_genres(id: &str, release_group: bool) -> Result<Vec<G
         start_cooldown(&response);
         return Err("MusicBrainz rate limited (503)".into());
     }
-    if release_group && response.status() == reqwest::StatusCode::NOT_FOUND {
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(Vec::new());
     }
     let body: GenreResponse = response.error_for_status().map_err(|error| error.to_string())?

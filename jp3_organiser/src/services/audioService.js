@@ -113,18 +113,25 @@ export async function listAudioFiles(dir) {
  *   Called when a file fails: (error, filePath, currentIndex, totalFiles)
  * @param {function(): boolean} [callbacks.shouldCancel]
  *   Return true to cancel remaining files
+ * @param {string|null} [genre] - Genre chosen by the user for every file; the
+ *   backend keeps it and skips the MusicBrainz genre lookup
  * @returns {Promise<void>}
  */
-export async function processAudioFilesIncremental(filePaths, basePath, callbacks) {
+export async function processAudioFilesIncremental(filePaths, basePath, callbacks, genre = null) {
   const batchId = crypto.randomUUID();
   try {
-    await processBatch(filePaths, basePath, callbacks, batchId);
+    await processBatch(filePaths, basePath, callbacks, batchId, genre);
   } finally {
     await invoke('finish_genre_batch', { batchId }).catch(console.warn);
   }
 }
 
-async function processBatch(filePaths, basePath, callbacks, batchId) {
+/** Set a user-chosen genre before lookup, so the backend keeps it instead of looking one up. */
+export function withGenre(file, genre) {
+  return genre ? { ...file, metadata: { ...file.metadata, genre } } : file;
+}
+
+async function processBatch(filePaths, basePath, callbacks, batchId, genre) {
   const { onFileProcessed, onFileMatched, onFileError, shouldCancel } = callbacks;
   const totalFiles = filePaths.length;
   const seenInBatch = new Map();
@@ -158,7 +165,7 @@ async function processBatch(filePaths, basePath, callbacks, batchId) {
       }
       hasLookedUp = true;
 
-      onFileProcessed(await lookupAudioMetadata(file, batchId), i, totalFiles);
+      onFileProcessed(await lookupAudioMetadata(withGenre(file, genre), batchId), i, totalFiles);
     } catch (error) {
       if (onFileError) {
         onFileError(error, filePath, i, totalFiles);

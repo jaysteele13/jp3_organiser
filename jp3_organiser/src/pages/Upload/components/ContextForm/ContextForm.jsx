@@ -32,6 +32,7 @@ import { useState, useMemo, useCallback } from 'react';
 import { ConfirmModal, PlaylistComboBox } from '../../../../components';
 import { useAutoSuggest, SuggestionSource, useLibraryContext, useDebounce } from '../../../../hooks';
 import { extractLibraryEntries, extractAlbumsWithMetadata, findAlbumMatches, UPLOAD_MODE } from '../../../../utils';
+import GenreInput from '../MetadataForm/GenreInput';
 import styles from './ContextForm.module.css';
 
 /**
@@ -199,13 +200,15 @@ export default function ContextForm({
   playlists = [],
   playlistsLoading = false,
 }) {
-  const { library } = useLibraryContext();
+  const { library, libraryPath, genreCatalog } = useLibraryContext();
+  const { options: genreOptions, error: genreError, addGenre } = genreCatalog;
   
   const [formData, setFormData] = useState({
     album: '',
     artist: '',
     year: '',
     playlist: '',
+    genre: '',
   });
   const [errors, setErrors] = useState({});
   // Track if artist/year were auto-filled from album selection
@@ -331,6 +334,8 @@ export default function ContextForm({
       artist: formData.artist.trim() || null,
       album: isAlbumMode ? formData.album.trim() : null,
       year: formData.year.trim() ? parseInt(formData.year.trim(), 10) : null,
+      // A genre chosen here applies to every song and is never replaced by the MusicBrainz lookup
+      genre: isAlbumMode && formData.genre ? formData.genre : null,
       playlist: null,
       playlistId: null,
     };
@@ -522,9 +527,27 @@ export default function ContextForm({
           </div>
         )}
 
+        {isAlbumMode && (
+          <div className={styles.field}>
+            <label htmlFor="context-genre" className={styles.label}>
+              Genre
+            </label>
+            <GenreInput
+              id="context-genre"
+              value={formData.genre}
+              options={genreOptions}
+              loadError={genreError}
+              canCreate={Boolean(libraryPath)}
+              onChange={genre => setFormData(prev => ({ ...prev, genre: genre || '' }))}
+              onCreate={addGenre}
+              className={styles.input}
+            />
+          </div>
+        )}
+
         <p className={styles.hint}>
           {isAlbumMode 
-            ? 'These values will override AcousticID album and artist results for all selected files.'
+            ? 'These values will override AcousticID album, artist and genre results for all selected files. Leave genre empty to look it up.'
             : isPlaylistMode
             ? playlistOption === 'new'
               ? 'Add songs to the library and group them into this playlist, or create an empty playlist to add songs later.'

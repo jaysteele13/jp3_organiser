@@ -58,6 +58,7 @@ export function useUploadModeSelector({ libraryPath, navigate, toast } = {}) {
         album: null,
         artist: null,
         year: null,
+        genre: null,
         playlist: navState.playlistName || null,
         playlistId: navState.playlistId,
       });
@@ -107,7 +108,7 @@ export function useUploadModeSelector({ libraryPath, navigate, toast } = {}) {
   // Handle "Add Songs" mode - proceed directly to file selection
   const handleSelectSongsMode = useCallback(() => {
     cache.setUploadMode(UPLOAD_MODE.SONGS);
-    cache.setUploadContext({ album: null, artist: null, year: null, playlist: null });
+    cache.setUploadContext({ album: null, artist: null, year: null, genre: null, playlist: null });
     cache.setModeSelected(true);
   }, [cache]);
 

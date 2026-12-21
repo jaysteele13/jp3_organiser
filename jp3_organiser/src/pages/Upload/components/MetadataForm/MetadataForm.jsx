@@ -17,6 +17,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAutoSuggest, SuggestionSource, useLibraryContext } from '../../../../hooks';
 import { extractLibraryEntries } from '../../../../utils';
+import GenreInput from './GenreInput';
 import styles from './MetadataForm.module.css';
 
 /**
@@ -125,21 +126,9 @@ export default function MetadataForm({
   });
   const [errors, setErrors] = useState({});
   const { options: genreOptions, error: genreError, addGenre } = genreCatalog;
-  const [genreDraft, setGenreDraft] = useState(null);
   const unavailableGenre = Boolean(formData.genre && genreOptions &&
     !genreOptions.some(option => option.id === formData.genre));
-
-  const handleAddGenre = async () => {
-    if (!genreDraft?.label.trim() || genreDraft.saving) return;
-    setGenreDraft({ ...genreDraft, saving: true, error: null });
-    try {
-      const id = await addGenre(genreDraft.label);
-      setFormData(previous => ({ ...previous, genre: id }));
-      setGenreDraft(null);
-    } catch (error) {
-      setGenreDraft({ ...genreDraft, saving: false, error: String(error) });
-    }
-  };
+  const setGenre = useCallback(genre => setFormData(previous => ({ ...previous, genre })), []);
 
   // Extract library entries for suggestions
   const libraryData = useMemo(() => {
@@ -201,7 +190,7 @@ export default function MetadataForm({
   const handleSubmit = (e) => {
     e.preventDefault();
     
-    if (genreDraft?.saving || unavailableGenre || !validate()) return;
+    if (unavailableGenre || !validate()) return;
 
     // Trim whitespace and parse year
     const cleanedData = {
@@ -329,57 +318,21 @@ export default function MetadataForm({
           <label htmlFor={`genre-${file?.trackingId}`} className={styles.label}>
             Genre <span className={styles.optional}>(optional)</span>
           </label>
-          <div className={styles.genrePicker}>
-            <select
-              id={`genre-${file?.trackingId}`}
-              name="genre"
-              className={styles.input}
-              value={formData.genre}
-              disabled={!genreOptions || genreDraft?.saving}
-              onChange={handleChange}
-            >
-              <option value="">{genreOptions ? 'None' : genreError ? 'Genres unavailable' : 'Loading genres'}</option>
-              {unavailableGenre && <option value={formData.genre} disabled>Genre unavailable</option>}
-              {genreOptions?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-            </select>
-            {genreOptions && libraryPath && !genreDraft && (
-              <button type="button" className={styles.cancelButton} onClick={() => setGenreDraft({ label: '' })}>
-                Add genre
-              </button>
-            )}
-          </div>
-          {unavailableGenre && <span role="alert" className={styles.errorText}>Choose another genre or select None.</span>}
-          {genreDraft && (
-            <>
-              <input
-                aria-label="New genre name"
-                placeholder="New genre name"
-                className={styles.input}
-                value={genreDraft.label}
-                disabled={genreDraft.saving}
-                onChange={event => setGenreDraft({ label: event.target.value })}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    handleAddGenre();
-                  }
-                }}
-              />
-              {genreDraft.error && <span role="alert" className={styles.errorText}>{genreDraft.error}</span>}
-              <div className={styles.actions}>
-                <button type="button" className={styles.saveButton} disabled={!genreDraft.label.trim() || genreDraft.saving} onClick={handleAddGenre}>
-                  {genreDraft.saving ? 'Adding genre…' : 'Add to library genres'}
-                </button>
-                <button type="button" className={styles.cancelButton} disabled={genreDraft.saving} onClick={() => setGenreDraft(null)}>
-                  Cancel new genre
-                </button>
-              </div>
-            </>
-          )}
+          <GenreInput
+            id={`genre-${file?.trackingId}`}
+            value={formData.genre}
+            options={genreOptions}
+            loadError={genreError}
+            canCreate={Boolean(libraryPath)}
+            onChange={setGenre}
+            onCreate={addGenre}
+            className={`${styles.input} ${unavailableGenre ? styles.inputError : ''}`}
+          />
+          {unavailableGenre && <span role="alert" className={styles.errorText}>Choose another genre or clear the box.</span>}
         </div>
 
         <div className={styles.actions}>
-          <button type="submit" className={styles.saveButton} disabled={genreDraft?.saving || unavailableGenre}>
+          <button type="submit" className={styles.saveButton} disabled={unavailableGenre}>
             Save
           </button>
           {onSkip && (

@@ -20,10 +20,10 @@ use crate::services::fingerprint_service::{process_audio_fingerprint, rate_limit
 use crate::services::fingerprint_store::{
     self, make_fingerprint, DuplicateMatch, FingerprintEntry,
 };
-use crate::services::metadata_enrichment_service::{self, AlbumGenreCache, SUPPORTED_EXTENSIONS};
+use crate::services::metadata_enrichment_service::{self, GenreCache, SUPPORTED_EXTENSIONS};
 
 #[derive(Default)]
-pub(crate) struct UploadGenreBatches(std::sync::Mutex<HashMap<Uuid, AlbumGenreCache>>);
+pub(crate) struct UploadGenreBatches(std::sync::Mutex<HashMap<Uuid, GenreCache>>);
 
 /// Process a list of audio file paths.
 ///
@@ -37,7 +37,7 @@ pub(crate) struct UploadGenreBatches(std::sync::Mutex<HashMap<Uuid, AlbumGenreCa
 pub async fn process_audio_files(app: tauri::AppHandle, file_paths: Vec<String>) -> Result<ProcessedFilesResult, String> {
     let mut tracked_files: Vec<TrackedAudioFile> = Vec::with_capacity(file_paths.len());
     let total_files = file_paths.len();
-    let genre_cache = AlbumGenreCache::default();
+    let genre_cache = GenreCache::default();
 
     for (index, file_path) in file_paths.into_iter().enumerate() {
         log::info!(
@@ -79,7 +79,7 @@ pub async fn process_single_audio_file(app: tauri::AppHandle, file_path: String)
 
     let tracking_id = Uuid::new_v4().to_string();
     let tracked_file = TrackedAudioFile::new(tracking_id, file_path);
-    let enriched = metadata_enrichment_service::enrich_with_genres(tracked_file, &AlbumGenreCache::default(), Some(&app)).await;
+    let enriched = metadata_enrichment_service::enrich_with_genres(tracked_file, &GenreCache::default(), Some(&app)).await;
 
     log::info!("Finished processing file: {}", enriched.file_name);
     Ok(enriched)

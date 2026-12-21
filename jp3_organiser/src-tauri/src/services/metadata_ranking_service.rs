@@ -135,6 +135,7 @@ pub fn extract_metadata_from_acoustic_json(
 
 pub(crate) struct GenreMatch {
     pub(crate) recording_id: Option<String>,
+    pub(crate) artist_id: Option<String>,
     pub(crate) release_group_id: Option<String>,
 }
 
@@ -165,6 +166,7 @@ fn genre_match_uses_selected_recording_and_never_uses_compilation_group() {
     let (metadata, selected) = extract_selected_match(&response("Album")).unwrap();
     assert_eq!(metadata.release_mbid.as_deref(), Some("release-id"));
     assert_eq!(selected.recording_id.as_deref(), Some("recording-id"));
+    assert_eq!(selected.artist_id.as_deref(), Some("artist-id"));
     assert_eq!(selected.release_group_id.as_deref(), Some("group-id"));
     let (_, compilation) = extract_selected_match(&response("Compilation")).unwrap();
     assert_eq!(compilation.release_group_id, None);
@@ -227,7 +229,10 @@ fn build_selected_match(response: AcoustIdResponse) -> Result<(AudioMetadata, Ge
     let release_group_id = get_preferred_release_group(&best.recording)
         .filter(|group| !group.release_type.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("compilation")))
         .and_then(|group| group.id.clone());
-    Ok((metadata, GenreMatch { recording_id: best.recording.id, release_group_id }))
+    let artist_id = best.recording.artists.as_ref()
+        .and_then(|artists| artists.iter().find(|artist| !artist.id.is_empty()))
+        .map(|artist| artist.id.clone());
+    Ok((metadata, GenreMatch { recording_id: best.recording.id, artist_id, release_group_id }))
 }
 
 // =============================================================================

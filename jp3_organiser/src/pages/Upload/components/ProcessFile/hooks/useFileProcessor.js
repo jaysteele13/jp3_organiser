@@ -22,6 +22,7 @@ import {
   lookupAudioMetadata,
   getScanDefaultPath,
   setScanDefaultPath,
+  withGenre,
   MetadataStatus,
 } from '../../../../../services';
 import { useUploadCache } from '../../../../../hooks';
@@ -99,7 +100,7 @@ function enhanceFile(file) {
  * @param {Object} uploadContext - User-provided context { album, artist, year }
  * @returns {Object} File with context applied
  */
-function applyUploadContext(file, uploadMode, uploadContext) {
+export function applyUploadContext(file, uploadMode, uploadContext) {
   // SONGS mode: no overrides, use AcousticID as-is
   if (uploadMode === UPLOAD_MODE.SONGS) {
     return file;
@@ -122,6 +123,9 @@ function applyUploadContext(file, uploadMode, uploadContext) {
     }
     if (uploadContext.year) {
       updatedMetadata.year = uploadContext.year;
+    }
+    if (uploadContext.genre) {
+      updatedMetadata.genre = uploadContext.genre;
     }
   }
 
@@ -146,6 +150,11 @@ function applyUploadContext(file, uploadMode, uploadContext) {
 
 /** Library songs fingerprinted per backend call, so progress can be shown. */
 const BACKFILL_CHUNK = 10;
+
+/** The genre the user chose for the whole album, if any. */
+function albumGenre(cache) {
+  return cache.uploadMode === UPLOAD_MODE.ALBUM ? cache.uploadContext.genre : null;
+}
 
 export function useFileProcessor(libraryPath) {
   const cache = useUploadCache();
@@ -211,7 +220,7 @@ export function useFileProcessor(libraryPath) {
           advance(currentIndex, totalFiles);
         },
         shouldCancel: () => cancelRef.current,
-      });
+      }, albumGenre(cache));
 
       return true;
     } catch (err) {
@@ -270,7 +279,7 @@ export function useFileProcessor(libraryPath) {
   const addAnyway = useCallback(async (file) => {
     cache.removeMatchedFile(file.trackingId);
     try {
-      const looked = await lookupAudioMetadata({ ...file, duplicate: null });
+      const looked = await lookupAudioMetadata(withGenre({ ...file, duplicate: null }, albumGenre(cache)));
       cache.addFile(applyUploadContext(enhanceFile(looked), cache.uploadMode, cache.uploadContext));
     } catch (err) {
       cache.addFile(createErrorFile(file.filePath, err));
