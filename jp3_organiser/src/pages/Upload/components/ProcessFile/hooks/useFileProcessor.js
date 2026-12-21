@@ -26,6 +26,7 @@ import {
   MetadataStatus,
 } from '../../../../../services';
 import { useUploadCache } from '../../../../../hooks';
+import { jobStore } from '../../../../../services/jobStore';
 import { UPLOAD_MODE } from '../../../../../utils';
 
 const AUDIO_EXTENSIONS = ['mp3', 'wav', 'flac', 'm4a', 'ogg', 'opus'];
@@ -172,6 +173,7 @@ export function useFileProcessor(libraryPath) {
   // Fingerprint library songs saved before fingerprints were stored, so they can be recognised.
   // After the first full run this finds nothing to do.
   const fingerprintLibrary = useCallback(async () => {
+    let jobId = null;
     try {
       let failed = 0;
       let total = null;
@@ -183,15 +185,20 @@ export function useFileProcessor(libraryPath) {
         const pending = result.remaining - failed;
         if (pending <= 0 || result.fingerprinted + result.failed === 0) break;
         setProcessingProgress({ current: total - pending, total, label: 'Fingerprinting library' });
+        jobId ??= jobStore.start({ kind: 'fingerprint', label: 'Fingerprinting library', total });
+        jobStore.update(jobId, { done: total - pending, failed });
       }
     } catch (err) {
       // Not fatal: songs without a fingerprint are simply treated as new
       console.error('Failed to fingerprint existing library songs:', err);
+    } finally {
+      jobStore.finish(jobId);
     }
   }, [libraryPath]);
 
   // Process files one at a time, appending each as it completes
   const processPaths = useCallback(async (paths) => {
+    let jobId = null;
     try {
       // Reset state for new batch
       cache.setFiles([]);
@@ -200,9 +207,13 @@ export function useFileProcessor(libraryPath) {
 
       await fingerprintLibrary();
       setProcessingProgress({ current: 0, total: paths.length });
+      jobId = jobStore.start({ kind: 'lookup', label: 'Looking up songs', total: paths.length });
+      let failed = 0;
 
-      const advance = (currentIndex, totalFiles) =>
+      const advance = (currentIndex, totalFiles) => {
         setProcessingProgress({ current: currentIndex + 1, total: totalFiles });
+        jobStore.update(jobId, { done: currentIndex + 1, failed });
+      };
 
       await processAudioFilesIncremental(paths, libraryPath, {
         onFileProcessed: (file, currentIndex, totalFiles) => {
@@ -217,6 +228,7 @@ export function useFileProcessor(libraryPath) {
         onFileError: (err, filePath, currentIndex, totalFiles) => {
           console.error(`Failed to process ${filePath}:`, err);
           cache.addFile(createErrorFile(filePath, err));
+          failed += 1;
           advance(currentIndex, totalFiles);
         },
         shouldCancel: () => cancelRef.current,
@@ -228,6 +240,7 @@ export function useFileProcessor(libraryPath) {
       console.error('Failed to process files:', err);
       return false;
     } finally {
+      jobStore.finish(jobId);
       setIsProcessing(false);
       setProcessingProgress({ current: 0, total: 0 });
     }

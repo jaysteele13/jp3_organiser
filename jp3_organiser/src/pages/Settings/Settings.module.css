@@ -1,0 +1,36 @@
+.settings {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.title {
+    margin: 0;
+    font-size: 1.5rem;
+}
+
+.body {
+    display: grid;
+    grid-template-columns: 180px minmax(0, 1fr);
+    gap: 1.5rem;
+    align-items: start;
+}
+
+.sectionList {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.sectionLink {
+    composes: navLink from '../../components/Navbar/navbar.module.css';
+}
+
+.active {
+    composes: active from '../../components/Navbar/navbar.module.css';
+}
+
+.panel {
+    min-width: 0;
+}

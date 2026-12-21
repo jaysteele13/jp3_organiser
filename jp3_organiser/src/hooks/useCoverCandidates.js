@@ -19,6 +19,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { searchCoverCandidates, setCoverFromUrl, setCoverFromBytes, removeCover } from '../services/coverArtService';
+import { jobStore } from '../services/jobStore';
 import {
   removeAlbumNotFound,
   removeArtistNotFound,
@@ -51,6 +52,7 @@ export function useCoverCandidates(libraryPath, { kind, artist, album }) {
   useEffect(() => {
     let isCurrent = true;
     setStatus(SEARCH_STATUS.SEARCHING);
+    const jobId = jobStore.start({ kind: 'cover', label: 'Searching covers' });
 
     searchCoverCandidates(kind, artist, album)
       .then((found) => {
@@ -61,7 +63,8 @@ export function useCoverCandidates(libraryPath, { kind, artist, album }) {
       .catch((err) => {
         console.error('Cover art search failed:', err);
         if (isCurrent) setStatus(SEARCH_STATUS.ERROR);
-      });
+      })
+      .finally(() => jobStore.finish(jobId));
 
     return () => {
       isCurrent = false;

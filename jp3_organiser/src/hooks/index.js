@@ -17,3 +17,5 @@ export { useMultiSelect } from './useMultiSelect';
 export { useCommandBar } from './useCommandBar';
 export { useTextFilter } from './useTextFilter';
 export { useCoverCandidates, SEARCH_STATUS, NO_COVER } from './useCoverCandidates';
+export { useDevLogs } from './useDevLogs';
+export { useJobs } from './useJobs';

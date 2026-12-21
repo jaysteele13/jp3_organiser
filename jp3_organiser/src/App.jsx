@@ -1,9 +1,10 @@
 import { useState, useCallback } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import styles from './App.module.css';
-import { Navbar, PlayerBar, CommandBar } from './components';
+import { Navbar, PlayerBar, CommandBar, ProgressBar } from './components';
 import SplashScreen from './components/SplashScreen';
 import About from './pages/About';
+import Settings from './pages/Settings';
 import Upload from './pages/Upload';
 import View from './pages/View';
 import Player from './pages/Player';
@@ -20,6 +21,7 @@ function AppLayout({ children, isNavCollapsed }) {
         ${isNavCollapsed ? styles.contentCollapsed : ''}
         ${styles.hasPlayerBar}
       `}>
+        <ProgressBar />
         {children}
       </main>
       <PlayerBar />
@@ -49,6 +51,7 @@ function AppContent({ isNavCollapsed }) {
               <Route path="/player/playlist/:id" element={<PlaylistDetail />} />
               <Route path="/playlist/:id" element={<PlaylistEdit />} />
               <Route path="/about" element={<About />} />
+              <Route path="/settings/*" element={<Settings />} />
             </Routes>
           </AppLayout>
         }
