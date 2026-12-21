@@ -20,7 +20,10 @@ use crate::services::fingerprint_service::{process_audio_fingerprint, rate_limit
 use crate::services::fingerprint_store::{
     self, make_fingerprint, DuplicateMatch, FingerprintEntry,
 };
-use crate::services::metadata_enrichment_service::{self, SUPPORTED_EXTENSIONS};
+use crate::services::metadata_enrichment_service::{self, GenreCache, SUPPORTED_EXTENSIONS};
+
+#[derive(Default)]
+pub(crate) struct UploadGenreBatches(std::sync::Mutex<HashMap<Uuid, GenreCache>>);
 
 /// Process a list of audio file paths.
 ///
@@ -31,9 +34,10 @@ use crate::services::metadata_enrichment_service::{self, SUPPORTED_EXTENSIONS};
 ///
 /// Returns all files with their tracking info and metadata status.
 #[tauri::command]
-pub async fn process_audio_files(file_paths: Vec<String>) -> Result<ProcessedFilesResult, String> {
+pub async fn process_audio_files(app: tauri::AppHandle, file_paths: Vec<String>) -> Result<ProcessedFilesResult, String> {
     let mut tracked_files: Vec<TrackedAudioFile> = Vec::with_capacity(file_paths.len());
     let total_files = file_paths.len();
+    let genre_cache = GenreCache::default();
 
     for (index, file_path) in file_paths.into_iter().enumerate() {
         log::info!(
@@ -49,7 +53,7 @@ pub async fn process_audio_files(file_paths: Vec<String>) -> Result<ProcessedFil
 
         let tracking_id = Uuid::new_v4().to_string();
         let tracked_file = TrackedAudioFile::new(tracking_id, file_path);
-        let enriched = metadata_enrichment_service::enrich_from_fingerprint(tracked_file).await;
+        let enriched = metadata_enrichment_service::enrich_with_genres(tracked_file, &genre_cache, Some(&app)).await;
         tracked_files.push(enriched);
     }
 
@@ -70,12 +74,12 @@ pub async fn process_audio_files(file_paths: Vec<String>) -> Result<ProcessedFil
 /// The frontend is responsible for rate limiting between calls.
 /// Recommended: wait 500ms between calls to stay under AcoustID's 3/sec limit.
 #[tauri::command]
-pub async fn process_single_audio_file(file_path: String) -> Result<TrackedAudioFile, String> {
+pub async fn process_single_audio_file(app: tauri::AppHandle, file_path: String) -> Result<TrackedAudioFile, String> {
     log::info!("Processing single file: {}", file_path);
 
     let tracking_id = Uuid::new_v4().to_string();
     let tracked_file = TrackedAudioFile::new(tracking_id, file_path);
-    let enriched = metadata_enrichment_service::enrich_from_fingerprint(tracked_file).await;
+    let enriched = metadata_enrichment_service::enrich_with_genres(tracked_file, &GenreCache::default(), Some(&app)).await;
 
     log::info!("Finished processing file: {}", enriched.file_name);
     Ok(enriched)
@@ -130,8 +134,25 @@ pub async fn fingerprint_audio_file(
 ///
 /// The frontend is responsible for rate limiting between calls.
 #[tauri::command]
-pub async fn lookup_audio_metadata(file: TrackedAudioFile) -> Result<TrackedAudioFile, String> {
-    Ok(metadata_enrichment_service::lookup_metadata(file).await)
+pub(crate) async fn lookup_audio_metadata(
+    app: tauri::AppHandle,
+    file: TrackedAudioFile,
+    batch_id: Option<String>,
+    batches: tauri::State<'_, UploadGenreBatches>,
+) -> Result<TrackedAudioFile, String> {
+    let cache = batch_id.and_then(|id| Uuid::parse_str(&id).ok()).and_then(|id| {
+        let mut batches = batches.0.lock().unwrap();
+        if batches.len() >= 16 && !batches.contains_key(&id) { return None; }
+        Some(batches.entry(id).or_default().clone())
+    }).unwrap_or_default();
+    Ok(metadata_enrichment_service::lookup_metadata_with_genres(file, &cache, Some(&app)).await)
+}
+
+#[tauri::command]
+pub(crate) fn finish_genre_batch(batch_id: String, batches: tauri::State<'_, UploadGenreBatches>) {
+    if let Ok(id) = Uuid::parse_str(&batch_id) {
+        batches.0.lock().unwrap().remove(&id);
+    }
 }
 
 /// Progress of one `backfill_fingerprints` call.

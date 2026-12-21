@@ -396,6 +396,7 @@ pub struct ParsedSong {
     pub path: String,
     pub track_number: u16,
     pub duration_sec: u16,
+    pub genre: Option<String>,
 }
 
 /// Complete parsed library data for frontend display.

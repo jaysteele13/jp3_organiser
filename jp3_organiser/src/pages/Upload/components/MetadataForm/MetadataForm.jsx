@@ -17,6 +17,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAutoSuggest, SuggestionSource, useLibraryContext } from '../../../../hooks';
 import { extractLibraryEntries } from '../../../../utils';
+import GenreInput from './GenreInput';
 import styles from './MetadataForm.module.css';
 
 /**
@@ -114,15 +115,20 @@ export default function MetadataForm({
   disableFilenameSuggestions = false,
 }) {
   // Get library data from context
-  const { library } = useLibraryContext();
+  const { library, libraryPath, genreCatalog } = useLibraryContext();
 
   const [formData, setFormData] = useState({
     title: '',
     artist: '',
     album: '',
     year: '',
+    genre: '',
   });
   const [errors, setErrors] = useState({});
+  const { options: genreOptions, error: genreError, addGenre } = genreCatalog;
+  const unavailableGenre = Boolean(formData.genre && genreOptions &&
+    !genreOptions.some(option => option.id === formData.genre));
+  const setGenre = useCallback(genre => setFormData(previous => ({ ...previous, genre })), []);
 
   // Extract library entries for suggestions
   const libraryData = useMemo(() => {
@@ -137,6 +143,7 @@ export default function MetadataForm({
         artist: file.metadata.artist || '',
         album: file.metadata.album || '',
         year: file.metadata.year?.toString() || '',
+        genre: file.metadata.genre || '',
       });
     }
   }, [file]);
@@ -183,7 +190,7 @@ export default function MetadataForm({
   const handleSubmit = (e) => {
     e.preventDefault();
     
-    if (!validate()) return;
+    if (unavailableGenre || !validate()) return;
 
     // Trim whitespace and parse year
     const cleanedData = {
@@ -191,6 +198,7 @@ export default function MetadataForm({
       artist: formData.artist.trim(),
       album: formData.album.trim(),
       year: formData.year.trim() ? parseInt(formData.year.trim(), 10) : null,
+      ...(genreOptions ? { genre: formData.genre || null } : {}),
     };
 
     onSave(file.trackingId, cleanedData);
@@ -306,8 +314,25 @@ export default function MetadataForm({
           )}
         </div>
 
+        <div className={styles.field}>
+          <label htmlFor={`genre-${file?.trackingId}`} className={styles.label}>
+            Genre <span className={styles.optional}>(optional)</span>
+          </label>
+          <GenreInput
+            id={`genre-${file?.trackingId}`}
+            value={formData.genre}
+            options={genreOptions}
+            loadError={genreError}
+            canCreate={Boolean(libraryPath)}
+            onChange={setGenre}
+            onCreate={addGenre}
+            className={`${styles.input} ${unavailableGenre ? styles.inputError : ''}`}
+          />
+          {unavailableGenre && <span role="alert" className={styles.errorText}>Choose another genre or clear the box.</span>}
+        </div>
+
         <div className={styles.actions}>
-          <button type="submit" className={styles.saveButton}>
+          <button type="submit" className={styles.saveButton} disabled={unavailableGenre}>
             Save
           </button>
           {onSkip && (

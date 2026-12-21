@@ -13,14 +13,95 @@
 //! MusicBrainz requires a meaningful User-Agent header with contact info.
 //! Format: "AppName/Version (contact-url-or-email)"
 
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use once_cell::sync::Lazy;
 use serde::Deserialize;
+use tokio::sync::Mutex;
+
+use crate::genre_catalog;
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct GenreVote {
+    pub(crate) name: String,
+    pub(crate) count: i32,
+}
+
+#[derive(Deserialize)]
+struct GenreResponse {
+    #[serde(default)]
+    genres: Vec<GenreVote>,
+    #[serde(default, rename = "secondary-types")]
+    secondary_types: Vec<String>,
+}
+
+pub(crate) fn select_genre(votes: &[GenreVote]) -> Option<&'static str> {
+    votes.iter()
+        .filter(|vote| vote.count > 0)
+        .filter_map(|vote| Some((vote.count, std::cmp::Reverse(genre_catalog::normalize(&vote.name)?))))
+        .max()
+        .map(|(_, std::cmp::Reverse(id))| id)
+}
+
+/// `entity` is a MusicBrainz entity type such as "artist" or "release-group".
+pub(crate) async fn lookup_genres(id: &str, entity: &str) -> Result<Vec<GenreVote>, String> {
+    let id = uuid::Uuid::parse_str(id).map_err(|error| error.to_string())?;
+    let release_group = entity == "release-group";
+    let client = build_client().map_err(|error| error.to_string())?;
+    log::debug!(target: "jp3_genre", "MusicBrainz lookup entity={entity} mbid={id}");
+    if !cooldown_remaining().is_zero() {
+        return Err("MusicBrainz is rate limiting this IP; skipping genre lookup".into());
+    }
+    enforce_rate_limit().await;
+    let response = client.get(format!("https://musicbrainz.org/ws/2/{entity}/{id}"))
+        .query(&[("inc", "genres"), ("fmt", "json")])
+        .send().await.map_err(|error| error.to_string())?;
+    log::debug!(target: "jp3_genre", "MusicBrainz response entity={entity} mbid={id} status={}", response.status().as_u16());
+    if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+        start_cooldown(&response);
+        return Err("MusicBrainz rate limited (503)".into());
+    }
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    let body: GenreResponse = response.error_for_status().map_err(|error| error.to_string())?
+        .json().await.map_err(|error| error.to_string())?;
+    log::debug!(target: "jp3_genre", "MusicBrainz genres entity={entity} mbid={id} votes={:?} secondary_types={:?}", body.genres, body.secondary_types);
+    if release_group && body.secondary_types.iter().any(|kind| kind.eq_ignore_ascii_case("compilation")) {
+        log::debug!(target: "jp3_genre", "Skipping compilation release group mbid={id}");
+        return Ok(Vec::new());
+    }
+    Ok(body.genres)
+}
+
+#[cfg(test)]
+#[test]
+fn genre_votes_use_maximum_alias_vote_and_stable_tiebreak() {
+    let response: GenreResponse = serde_json::from_str(r#"{"genres":[
+        {"name":"alt-rock","count":3}, {"name":"Alternative Rock","count":3},
+        {"name":"jazz","count":4}, {"name":"rock","count":4},
+        {"name":"pop","count":0}, {"name":"uncatalogued","count":99}
+    ]}"#).unwrap();
+    assert_eq!(select_genre(&response.genres), Some("jazz"));
+    assert_eq!(select_genre(&response.genres[4..]), None);
+}
+
+#[cfg(test)]
+#[test]
+fn cooldown_uses_retry_after_seconds_within_bounds() {
+    assert_eq!(cooldown_for(Some("12")), Duration::from_secs(12));
+    assert_eq!(cooldown_for(Some("0")), Duration::from_secs(1));
+    assert_eq!(cooldown_for(Some("3600")), Duration::from_secs(MAX_COOLDOWN_SECS));
+    assert_eq!(cooldown_for(Some("Wed, 21 Oct 2026 07:28:00 GMT")), Duration::from_secs(DEFAULT_COOLDOWN_SECS));
+    assert_eq!(cooldown_for(None), Duration::from_secs(DEFAULT_COOLDOWN_SECS));
+}
 
 /// Minimum delay between API calls (1 second as per MusicBrainz rate limit)
 const MIN_REQUEST_INTERVAL_MS: u64 = 1100; // 1.1 seconds for safety margin
+
+/// Pause after a 503 that has no usable Retry-After header.
+const DEFAULT_COOLDOWN_SECS: u64 = 5;
+const MAX_COOLDOWN_SECS: u64 = 60;
 
 /// Request timeout
 const REQUEST_TIMEOUT_SECS: u64 = 30;
@@ -30,6 +111,30 @@ const USER_AGENT: &str = "JP3Organiser/1.0.0 (https://github.com/jp3-organiser)"
 
 /// Global rate limiter - tracks last request time
 static LAST_REQUEST_TIME: Lazy<Mutex<Option<Instant>>> = Lazy::new(|| Mutex::new(None));
+
+// MusicBrainz counts rejected requests too, so every caller must pause after a 503.
+static COOLDOWN_UNTIL: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+fn cooldown_for(retry_after: Option<&str>) -> Duration {
+    let secs = retry_after
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_COOLDOWN_SECS);
+    Duration::from_secs(secs.clamp(1, MAX_COOLDOWN_SECS))
+}
+
+fn start_cooldown(response: &reqwest::Response) {
+    let retry_after = response.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok());
+    let wait = cooldown_for(retry_after);
+    log::warn!("[MusicBrainz] Rate limited (503); pausing requests for {wait:?}");
+    let until = Instant::now() + wait;
+    let mut cooldown = COOLDOWN_UNTIL.lock().unwrap();
+    *cooldown = Some(cooldown.map_or(until, |current| current.max(until)));
+}
+
+fn cooldown_remaining() -> Duration {
+    COOLDOWN_UNTIL.lock().unwrap()
+        .map_or(Duration::ZERO, |until| until.saturating_duration_since(Instant::now()))
+}
 
 /// MusicBrainz API response structures
 #[derive(Debug, Deserialize)]
@@ -113,35 +218,14 @@ pub struct ReleaseSearchResult {
 /// Enforce rate limiting by waiting if necessary.
 /// This ensures we never exceed 1 request per second.
 async fn enforce_rate_limit() {
-    let wait_duration = {
-        let last_time = LAST_REQUEST_TIME.lock().unwrap();
-        
-        if let Some(last) = *last_time {
-            let elapsed = last.elapsed();
-            let min_interval = Duration::from_millis(MIN_REQUEST_INTERVAL_MS);
-            
-            if elapsed < min_interval {
-                let wait = min_interval - elapsed;
-                log::debug!(
-                    "[MusicBrainz] Rate limiting: waiting {:?} before next request",
-                    wait
-                );
-                Some(wait)
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    };
-    
-    // Wait outside the lock to avoid holding it during sleep
-    if let Some(wait) = wait_duration {
+    let mut last_time = LAST_REQUEST_TIME.lock().await;
+    let interval_wait = last_time.map_or(Duration::ZERO, |last| {
+        Duration::from_millis(MIN_REQUEST_INTERVAL_MS).saturating_sub(last.elapsed())
+    });
+    let wait = interval_wait.max(cooldown_remaining());
+    if !wait.is_zero() {
         tokio::time::sleep(wait).await;
     }
-    
-    // Update last request time
-    let mut last_time = LAST_REQUEST_TIME.lock().unwrap();
     *last_time = Some(Instant::now());
 }
 
@@ -213,6 +297,7 @@ pub async fn search_release(
     // Handle rate limiting (503)
     if status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
         log::error!("[MusicBrainz] Rate limit exceeded (503)");
+        start_cooldown(&response);
         return Err(MusicBrainzError::RateLimitExceeded);
     }
 

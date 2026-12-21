@@ -75,6 +75,7 @@ export function UploadCacheProvider({ children }) {
     album: null,
     artist: null,
     year: null,
+    genre: null,
     playlist: null,
     playlistId: null, // null = create new playlist, number = existing playlist
   });
@@ -180,7 +181,7 @@ export function UploadCacheProvider({ children }) {
     setMatchedFiles([]);
     setError(null);
     setUploadMode(UPLOAD_MODE.SONGS);
-    setUploadContext({ album: null, artist: null, year: null, playlist: null, playlistId: null });
+    setUploadContext({ album: null, artist: null, year: null, genre: null, playlist: null, playlistId: null });
     setModeSelected(false);
     setWorkflowState({
       stage: UploadStage.PROCESS,
@@ -191,7 +192,7 @@ export function UploadCacheProvider({ children }) {
 
   // Clear just the upload context (mode remains)
   const clearUploadContext = useCallback(() => {
-    setUploadContext({ album: null, artist: null, year: null, playlist: null, playlistId: null });
+    setUploadContext({ album: null, artist: null, year: null, genre: null, playlist: null, playlistId: null });
   }, []);
 
   // Update metadata for a file and mark as complete

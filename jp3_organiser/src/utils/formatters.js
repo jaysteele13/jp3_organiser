@@ -46,6 +46,7 @@ export function parsedSongToTrackedFile(song) {
       year: song.year || null,
       trackNumber: song.trackNumber,
       durationSecs: song.durationSec,
+      genre: song.genre,
     }
   };
 }

@@ -76,23 +76,23 @@ pub struct Artist {
 /// Release group (album, single, compilation, etc.).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReleaseGroup {
+    pub id: Option<String>,
     #[serde(rename = "type")]
     pub release_type: Option<String>,
     #[serde(default)]
     pub title: String,
     pub releases: Option<Vec<Release>>,
-    // Note: id, artists omitted - not used for ranking
 }
 
 /// Recording from AcoustID response.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Recording {
+    pub id: Option<String>,
     #[serde(default)]
     pub title: String,
     pub sources: Option<u32>,
     pub artists: Option<Vec<Artist>>,
     pub releasegroups: Option<Vec<ReleaseGroup>>,
-    // Note: id, duration omitted - not used for ranking
 }
 
 /// AcoustID result containing recordings.
@@ -130,10 +130,46 @@ pub struct AcoustIdResponse {
 pub fn extract_metadata_from_acoustic_json(
     json: &serde_json::Value,
 ) -> Result<AudioMetadata, String> {
+    extract_selected_match(json).map(|(metadata, _)| metadata)
+}
+
+pub(crate) struct GenreMatch {
+    pub(crate) recording_id: Option<String>,
+    pub(crate) artist_id: Option<String>,
+    pub(crate) release_group_id: Option<String>,
+}
+
+pub(crate) fn extract_selected_match(
+    json: &serde_json::Value,
+) -> Result<(AudioMetadata, GenreMatch), String> {
     let response: AcoustIdResponse = serde_json::from_value(json.clone())
         .map_err(|e| format!("Failed to parse AcoustID response: {}", e))?;
 
-    extract_metadata_from_response(response)
+    build_selected_match(response)
+}
+
+#[cfg(test)]
+#[test]
+fn genre_match_uses_selected_recording_and_never_uses_compilation_group() {
+    let response = |release_type| serde_json::json!({
+        "status": "ok",
+        "results": [{ "recordings": [{
+            "id": "recording-id",
+            "title": "Song",
+            "artists": [{ "id": "artist-id", "name": "Artist" }],
+            "releasegroups": [{
+                "id": "group-id", "type": release_type, "title": "Album",
+                "releases": [{ "id": "release-id" }]
+            }]
+        }]}]
+    });
+    let (metadata, selected) = extract_selected_match(&response("Album")).unwrap();
+    assert_eq!(metadata.release_mbid.as_deref(), Some("release-id"));
+    assert_eq!(selected.recording_id.as_deref(), Some("recording-id"));
+    assert_eq!(selected.artist_id.as_deref(), Some("artist-id"));
+    assert_eq!(selected.release_group_id.as_deref(), Some("group-id"));
+    let (_, compilation) = extract_selected_match(&response("Compilation")).unwrap();
+    assert_eq!(compilation.release_group_id, None);
 }
 
 /// Extract metadata from a parsed AcoustID response.
@@ -143,6 +179,10 @@ pub fn extract_metadata_from_acoustic_json(
 pub fn extract_metadata_from_response(
     response: AcoustIdResponse,
 ) -> Result<AudioMetadata, String> {
+    build_selected_match(response).map(|(metadata, _)| metadata)
+}
+
+fn build_selected_match(response: AcoustIdResponse) -> Result<(AudioMetadata, GenreMatch), String> {
     if response.status != "ok" {
         return Err(format!("AcoustID API returned status: {}", response.status));
     }
@@ -185,7 +225,14 @@ pub fn extract_metadata_from_response(
     let best = scored.into_iter().next()
         .ok_or("No recordings after ranking")?;
 
-    build_metadata(&best.recording)
+    let metadata = build_metadata(&best.recording)?;
+    let release_group_id = get_preferred_release_group(&best.recording)
+        .filter(|group| !group.release_type.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("compilation")))
+        .and_then(|group| group.id.clone());
+    let artist_id = best.recording.artists.as_ref()
+        .and_then(|artists| artists.iter().find(|artist| !artist.id.is_empty()))
+        .map(|artist| artist.id.clone());
+    Ok((metadata, GenreMatch { recording_id: best.recording.id, artist_id, release_group_id }))
 }
 
 // =============================================================================
@@ -367,7 +414,8 @@ fn build_metadata(recording: &Recording) -> Result<AudioMetadata, String> {
         track_number: None, 
         duration_secs: None,
         release_mbid,
-        artist_mbid: Some(artist_mbid)
+        artist_mbid: Some(artist_mbid),
+        genre: None,
     })
 }
 

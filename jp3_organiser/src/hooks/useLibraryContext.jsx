@@ -17,6 +17,7 @@
 
 import { createContext, useContext, useMemo } from 'react';
 import { useLibrary } from './useLibrary';
+import { useGenreCatalog } from './useGenreCatalog';
 
 // =============================================================================
 // Context
@@ -38,14 +39,17 @@ const LibraryContext = createContext(null);
 export function LibraryProvider({ libraryPath, children }) {
   const { library, isLoading, error, handleRefresh } = useLibrary(libraryPath);
 
+  const genreCatalog = useGenreCatalog(libraryPath);
   const value = useMemo(() => ({
     library,
+    libraryPath,
+    genreCatalog,
     isLoading,
     error,
     refresh: handleRefresh,
     // Convenience: check if library is ready to use
     isReady: !isLoading && !error && library !== null,
-  }), [library, isLoading, error, handleRefresh]);
+  }), [library, libraryPath, genreCatalog, isLoading, error, handleRefresh]);
 
   return (
     <LibraryContext.Provider value={value}>

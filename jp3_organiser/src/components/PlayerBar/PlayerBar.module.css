@@ -16,6 +16,7 @@
   left: 0;
   right: 0;
   height: var(--player-bar-height);
+  box-sizing: border-box;
   background-color: var(--sketch-bg);
   border-top: 1px solid var(--sketch-border);
   border-bottom: none;
@@ -466,7 +467,6 @@
 
 @media (max-width: 768px) {
   .playerBar {
-    height: 100px;
     padding: 0.5rem;
   }
 

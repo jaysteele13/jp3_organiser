@@ -10,6 +10,7 @@
  */
 
 import React from 'react';
+import { useLibraryContext } from '../../../../../hooks';
 import styles from '../ReviewScreen.module.css';
 
 /**
@@ -47,10 +48,12 @@ function getStatusDisplay(metadataStatus, isConfirmed) {
 }
 
 export default function MetadataDisplay({ file }) {
+  const { genreCatalog: { options } } = useLibraryContext();
   if (!file) return null;
 
   const { metadata, metadataStatus, isConfirmed } = file;
   const statusDisplay = getStatusDisplay(metadataStatus, isConfirmed);
+  const genreLabel = options?.find(({ id }) => id === metadata?.genre)?.label;
 
   return (
     <div className={styles.metadataDisplay}>
@@ -83,6 +86,12 @@ export default function MetadataDisplay({ file }) {
           <div className={styles.metadataField}>
             <label className={styles.fieldLabel}>Year</label>
             <span className={styles.fieldValue}>{metadata.year}</span>
+          </div>
+        )}
+        {genreLabel && (
+          <div className={styles.metadataField}>
+            <label className={styles.fieldLabel}>Genre</label>
+            <span className={styles.fieldValue}>{genreLabel}</span>
           </div>
         )}
       </div>
