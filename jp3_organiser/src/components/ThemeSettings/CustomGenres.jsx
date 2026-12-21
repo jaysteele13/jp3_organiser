@@ -58,7 +58,7 @@ export default function CustomGenres() {
         return () => { active = false; };
     }, []);
 
-    return <section aria-label="Custom genres">
+    return <section className={styles.genreSection} aria-label="Custom genres">
         <h3>Custom genres</h3>
         {error && <p role="alert" className={styles.hint}>Could not load the library location.</p>}
         {!error && libraryPath === undefined && <p role="status" className={styles.hint}>Loading library</p>}

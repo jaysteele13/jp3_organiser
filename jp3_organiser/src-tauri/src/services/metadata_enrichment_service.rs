@@ -85,10 +85,10 @@ pub fn fingerprint_file(tracked_file: TrackedAudioFile) -> TrackedAudioFile {
 ///
 /// On any failure, sets the error_message field and returns the file as it was.
 pub async fn lookup_metadata(tracked_file: TrackedAudioFile) -> TrackedAudioFile {
-    lookup_metadata_with_genres(tracked_file, &GenreCache::default(), None).await
+    lookup_metadata_with_genres(tracked_file, &GenreCache::default()).await
 }
 
-pub(crate) async fn lookup_metadata_with_genres(tracked_file: TrackedAudioFile, cache: &GenreCache, app: Option<&tauri::AppHandle>) -> TrackedAudioFile {
+pub(crate) async fn lookup_metadata_with_genres(tracked_file: TrackedAudioFile, cache: &GenreCache) -> TrackedAudioFile {
     let mut file = tracked_file;
 
     let Some((duration_seconds, chromaprint)) =
@@ -118,10 +118,9 @@ pub(crate) async fn lookup_metadata_with_genres(tracked_file: TrackedAudioFile, 
                             Some(genre)
                         }
                         None => {
-                            let mut votes = Vec::new();
                             let genre = match tokio::time::timeout(
                                 std::time::Duration::from_secs(5),
-                                suggest_genre(&selected, cache, &mut votes, |entity, id| async move {
+                                suggest_genre(&selected, cache, |entity, id| async move {
                                     super::musicbrainz_service::lookup_genres(&id, entity).await.inspect_err(|error| {
                                         log::debug!(target: "jp3_genre", "MusicBrainz lookup failed {entity}_mbid={id} error={error:?}");
                                     })
@@ -134,9 +133,6 @@ pub(crate) async fn lookup_metadata_with_genres(tracked_file: TrackedAudioFile, 
                                 }
                             };
                             log::debug!(target: "jp3_genre", "Genre result recording_mbid={:?} genre={genre:?}", selected.recording_id);
-                            if let (Some(app), Some(recording)) = (app, selected.recording_id.as_deref()) {
-                                crate::genre_review::record_sample(app, recording, &votes);
-                            }
                             genre.map(Some)
                         }
                     };
@@ -174,7 +170,6 @@ pub(crate) async fn lookup_metadata_with_genres(tracked_file: TrackedAudioFile, 
 async fn suggest_genre<F: std::future::Future<Output = Result<Vec<GenreVote>, String>>>(
     selected: &metadata_ranking_service::GenreMatch,
     cache: &GenreCache,
-    sample: &mut Vec<GenreVote>,
     lookup: impl Fn(&'static str, String) -> F,
 ) -> Option<String> {
     use super::musicbrainz_service::select_genre;
@@ -184,7 +179,6 @@ async fn suggest_genre<F: std::future::Future<Output = Result<Vec<GenreVote>, St
         let Some(id) = id.as_deref() else { continue };
         let Ok(votes) = cache.lookup_with(id, lookup(entity, id.to_owned())).await else { continue };
         let genre = select_genre(&votes).map(str::to_owned);
-        sample.extend(votes);
         if genre.is_some() {
             log::debug!(target: "jp3_genre", "Genre {genre:?} from {entity} mbid={id}");
             return genre;
@@ -195,15 +189,15 @@ async fn suggest_genre<F: std::future::Future<Output = Result<Vec<GenreVote>, St
 
 /// Run both halves: fingerprint the file, then look it up in AcoustID.
 pub async fn enrich_from_fingerprint(tracked_file: TrackedAudioFile) -> TrackedAudioFile {
-    enrich_with_genres(tracked_file, &GenreCache::default(), None).await
+    enrich_with_genres(tracked_file, &GenreCache::default()).await
 }
 
-pub(crate) async fn enrich_with_genres(tracked_file: TrackedAudioFile, cache: &GenreCache, app: Option<&tauri::AppHandle>) -> TrackedAudioFile {
+pub(crate) async fn enrich_with_genres(tracked_file: TrackedAudioFile, cache: &GenreCache) -> TrackedAudioFile {
     let file = fingerprint_file(tracked_file);
     if file.fingerprint.is_none() {
         return file;
     }
-    lookup_metadata_with_genres(file, cache, app).await
+    lookup_metadata_with_genres(file, cache).await
 }
 
 #[cfg(test)]
@@ -233,7 +227,6 @@ fn genre_suggestion_tries_artist_then_album_and_caches_each() {
 
     tauri::async_runtime::block_on(async {
         let cache = GenreCache::default();
-        let mut sample = Vec::new();
         let calls = RefCell::new(Vec::new());
         // Only the returned future is a network request; it runs only on a cache miss.
         let record = |entity: &'static str, id: String| {
@@ -243,7 +236,7 @@ fn genre_suggestion_tries_artist_then_album_and_caches_each() {
 
         // Artist genre wins; the second song reuses the cached artist and never asks for the album.
         for _ in 0..2 {
-            assert_eq!(suggest_genre(&song(Some("artist"), Some("album")), &cache, &mut sample, |entity, id| {
+            assert_eq!(suggest_genre(&song(Some("artist"), Some("album")), &cache, |entity, id| {
                 let call = record(entity, id);
                 async { call.await; Ok(votes("ALT_ROCK")) }
             }).await.as_deref(), Some("alternative-rock"));
@@ -252,16 +245,16 @@ fn genre_suggestion_tries_artist_then_album_and_caches_each() {
 
         // No artist genre (or a failed artist request) falls back to the album.
         calls.borrow_mut().clear();
-        assert_eq!(suggest_genre(&song(Some("quiet"), Some("album-2")), &cache, &mut sample, |entity, id| {
+        assert_eq!(suggest_genre(&song(Some("quiet"), Some("album-2")), &cache, |entity, id| {
             let call = record(entity, id);
             async move { call.await; Ok(if entity == "artist" { vec![] } else { votes("jazz") }) }
         }).await.as_deref(), Some("jazz"));
         assert_eq!(*calls.borrow(), [("artist", "quiet".to_owned()), ("release-group", "album-2".to_owned())]);
-        assert_eq!(suggest_genre(&song(Some("down"), Some("album-3")), &cache, &mut sample, |entity, _| async move {
+        assert_eq!(suggest_genre(&song(Some("down"), Some("album-3")), &cache, |entity, _| async move {
             if entity == "artist" { Err("503".into()) } else { Ok(votes("rock")) }
         }).await.as_deref(), Some("rock"));
 
-        assert_eq!(suggest_genre(&song(None, None), &cache, &mut sample, |_, _| async { panic!("nothing to look up") }).await, None);
-        assert!(tokio::time::timeout(std::time::Duration::from_millis(1), suggest_genre(&song(Some("slow"), None), &cache, &mut sample, |_, _| std::future::pending())).await.is_err());
+        assert_eq!(suggest_genre(&song(None, None), &cache, |_, _| async { panic!("nothing to look up") }).await, None);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(1), suggest_genre(&song(Some("slow"), None), &cache, |_, _| std::future::pending())).await.is_err());
     });
 }

@@ -35,7 +35,7 @@ pub(crate) struct UploadGenreBatches(std::sync::Mutex<HashMap<Uuid, GenreCache>>
 ///
 /// Returns all files with their tracking info and metadata status.
 #[tauri::command]
-pub async fn process_audio_files(app: tauri::AppHandle, file_paths: Vec<String>) -> Result<ProcessedFilesResult, String> {
+pub async fn process_audio_files(file_paths: Vec<String>) -> Result<ProcessedFilesResult, String> {
     let mut tracked_files: Vec<TrackedAudioFile> = Vec::with_capacity(file_paths.len());
     let total_files = file_paths.len();
     let genre_cache = GenreCache::default();
@@ -55,7 +55,7 @@ pub async fn process_audio_files(app: tauri::AppHandle, file_paths: Vec<String>)
 
         let tracking_id = Uuid::new_v4().to_string();
         let tracked_file = TrackedAudioFile::new(tracking_id, file_path);
-        let enriched = metadata_enrichment_service::enrich_with_genres(tracked_file, &genre_cache, Some(&app)).await;
+        let enriched = metadata_enrichment_service::enrich_with_genres(tracked_file, &genre_cache).await;
         tracked_files.push(enriched);
     }
 
@@ -77,12 +77,12 @@ pub async fn process_audio_files(app: tauri::AppHandle, file_paths: Vec<String>)
 /// The frontend is responsible for rate limiting between calls.
 /// Recommended: wait 500ms between calls to stay under AcoustID's 3/sec limit.
 #[tauri::command]
-pub async fn process_single_audio_file(app: tauri::AppHandle, file_path: String) -> Result<TrackedAudioFile, String> {
+pub async fn process_single_audio_file(file_path: String) -> Result<TrackedAudioFile, String> {
     log::info!(target: "jp3_fingerprint", "Processing single file: {}", file_name(Path::new(&file_path)));
 
     let tracking_id = Uuid::new_v4().to_string();
     let tracked_file = TrackedAudioFile::new(tracking_id, file_path);
-    let enriched = metadata_enrichment_service::enrich_with_genres(tracked_file, &GenreCache::default(), Some(&app)).await;
+    let enriched = metadata_enrichment_service::enrich_with_genres(tracked_file, &GenreCache::default()).await;
 
     log::info!(target: "jp3_fingerprint", "Finished processing file: {}", enriched.file_name);
     Ok(enriched)
@@ -138,7 +138,6 @@ pub async fn fingerprint_audio_file(
 /// The frontend is responsible for rate limiting between calls.
 #[tauri::command]
 pub(crate) async fn lookup_audio_metadata(
-    app: tauri::AppHandle,
     file: TrackedAudioFile,
     batch_id: Option<String>,
     batches: tauri::State<'_, UploadGenreBatches>,
@@ -148,7 +147,7 @@ pub(crate) async fn lookup_audio_metadata(
         if batches.len() >= 16 && !batches.contains_key(&id) { return None; }
         Some(batches.entry(id).or_default().clone())
     }).unwrap_or_default();
-    Ok(metadata_enrichment_service::lookup_metadata_with_genres(file, &cache, Some(&app)).await)
+    Ok(metadata_enrichment_service::lookup_metadata_with_genres(file, &cache).await)
 }
 
 #[tauri::command]

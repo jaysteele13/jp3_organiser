@@ -25,7 +25,6 @@ pub mod commands;
 pub mod models;
 pub mod services;
 mod genre_catalog;
-mod genre_review;
 mod logging;
 
 // Splash Function
@@ -128,9 +127,6 @@ pub fn run() {
             commands::library::get_genre_catalog,
             commands::library::add_custom_genre,
             commands::library::remove_custom_genre,
-            genre_review::get_genre_review,
-            genre_review::set_genre_review_sampling,
-            genre_review::set_genre_suggestion_hidden,
             // Config commands
             get_library_path,
             set_library_path,

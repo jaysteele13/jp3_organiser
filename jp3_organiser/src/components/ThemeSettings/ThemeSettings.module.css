@@ -81,13 +81,6 @@
     font-size: 0.95rem;
 }
 
-.samplingToggle {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.5rem;
-    font-size: 0.85rem;
-}
-
 .genreRow {
     padding-block: 0.5rem;
     border-bottom: 1px solid var(--sketch-border);

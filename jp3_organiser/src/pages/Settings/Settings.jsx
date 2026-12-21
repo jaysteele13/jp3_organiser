@@ -1,6 +1,6 @@
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import styles from './Settings.module.css';
-import ThemeSettings, { GenreSuggestions } from '../../components/ThemeSettings';
+import ThemeSettings, { CustomGenres } from '../../components/ThemeSettings';
 import LogsSection from './LogsSection';
 
 const SECTIONS = [
@@ -30,7 +30,7 @@ export default function Settings() {
                     <Routes>
                         <Route index element={<Navigate to="/settings/theme" replace />} />
                         <Route path="theme" element={<ThemeSettings />} />
-                        <Route path="genres" element={<GenreSuggestions />} />
+                        <Route path="genres" element={<CustomGenres />} />
                         <Route path="logs" element={<LogsSection />} />
                         <Route path="*" element={<Navigate to="/settings/theme" replace />} />
                     </Routes>
