@@ -24,6 +24,8 @@ use std::env;
 pub mod commands;
 pub mod models;
 pub mod services;
+mod genre_catalog;
+mod genre_review;
 
 // Splash Function
 #[tauri::command]
@@ -52,7 +54,6 @@ use commands::{
     backfill_fingerprints,
     fingerprint_audio_file,
     list_audio_files,
-    lookup_audio_metadata,
     process_audio_files,
     process_single_audio_file,
     // Config commands
@@ -108,6 +109,7 @@ pub fn run() {
     env_logger::init();
 
     tauri::Builder::default()
+        .manage(commands::audio::UploadGenreBatches::default())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -118,9 +120,16 @@ pub fn run() {
             process_audio_files,
             process_single_audio_file,
             fingerprint_audio_file,
-            lookup_audio_metadata,
+            commands::audio::lookup_audio_metadata,
+            commands::audio::finish_genre_batch,
             backfill_fingerprints,
             list_audio_files,
+            commands::library::get_genre_catalog,
+            commands::library::add_custom_genre,
+            commands::library::remove_custom_genre,
+            genre_review::get_genre_review,
+            genre_review::set_genre_review_sampling,
+            genre_review::set_genre_suggestion_hidden,
             // Config commands
             get_library_path,
             set_library_path,

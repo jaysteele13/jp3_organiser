@@ -8,6 +8,7 @@ import {
     JP3_COLORS,
 } from '../../services/themeService';
 import styles from './ThemeSettings.module.css';
+import GenreSuggestions from './GenreSuggestions';
 
 const COLOR_FIELDS = [
     { name: '--sketch-bg', label: 'Background' },
@@ -18,6 +19,7 @@ const COLOR_FIELDS = [
 
 export default function ThemeSettings({ isCollapsed }) {
     const [isOpen, setIsOpen] = useState(false);
+    const [showGenres, setShowGenres] = useState(false);
     const [settings, setSettings] = useState(null);
     const [newName, setNewName] = useState('');
     const wrapperRef = useRef(null);
@@ -78,14 +80,20 @@ export default function ThemeSettings({ isCollapsed }) {
             <button
                 className={`${styles.cogBtn} ${isOpen ? styles.cogOpen : ''}`}
                 onClick={() => setIsOpen((open) => !open)}
-                title="Theme settings"
+                title="Settings"
+                aria-label="Settings"
+                aria-expanded={isOpen}
             >
                 <span className={styles.icon}>⚙</span>
-                {!isCollapsed && <span className={styles.label}>Theme</span>}
+                {!isCollapsed && <span className={styles.label}>Settings</span>}
             </button>
 
             {isOpen && settings && (
-                <div className={styles.popup}>
+                <div className={`${styles.popup} ${showGenres ? styles.genrePopup : ''}`}>
+                    <button type="button" className={styles.btn} onClick={() => setShowGenres(current => !current)}>
+                        {showGenres ? 'Theme' : 'Genres'}
+                    </button>
+                    {showGenres ? <GenreSuggestions /> : <>
                     <ul className={styles.themeList}>
                         {[{ id: JP3_ID, name: 'JP3' }, ...settings.custom].map(({ id, name }) => (
                             <li key={id} className={styles.themeRow}>
@@ -139,6 +147,7 @@ export default function ThemeSettings({ isCollapsed }) {
                         </label>
                     ))}
                     {!selected && <p className={styles.hint}>JP3 is locked. Press + to make an editable copy.</p>}
+                    </>}
                 </div>
             )}
         </div>

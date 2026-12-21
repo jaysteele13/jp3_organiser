@@ -45,6 +45,12 @@
   gap: 0.3rem;
 }
 
+.genrePicker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+
 .label {
   font-size: 0.8rem;
   font-weight: 500;

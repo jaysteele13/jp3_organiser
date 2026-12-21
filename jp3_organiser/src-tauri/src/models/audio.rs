@@ -75,7 +75,13 @@ pub struct AudioMetadata {
     pub release_mbid: Option<String>,
     /// MusicBrainz Artist ID ( for fanart tv fetching)
     pub artist_mbid: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_genre", skip_serializing_if = "Option::is_none")]
+    pub genre: Option<Option<String>>,
 
+}
+
+fn deserialize_genre<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 impl AudioMetadata {

@@ -38,6 +38,7 @@ export default function EditSongModal({
       artist: formData.artist,
       album: formData.album,
       year: formData.year || null,
+      genre: formData.genre,
       // Preserve existing values
       trackNumber: song.trackNumber,
       durationSecs: song.durationSec,

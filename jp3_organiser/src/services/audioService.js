@@ -68,8 +68,8 @@ export async function fingerprintAudioFile(filePath, basePath) {
  * @param {TrackedAudioFile} file - File returned by fingerprintAudioFile
  * @returns {Promise<TrackedAudioFile>} File with metadata
  */
-export async function lookupAudioMetadata(file) {
-  return await invoke('lookup_audio_metadata', { file });
+export async function lookupAudioMetadata(file, batchId) {
+  return await invoke('lookup_audio_metadata', { file, batchId });
 }
 
 /**
@@ -116,6 +116,15 @@ export async function listAudioFiles(dir) {
  * @returns {Promise<void>}
  */
 export async function processAudioFilesIncremental(filePaths, basePath, callbacks) {
+  const batchId = crypto.randomUUID();
+  try {
+    await processBatch(filePaths, basePath, callbacks, batchId);
+  } finally {
+    await invoke('finish_genre_batch', { batchId }).catch(console.warn);
+  }
+}
+
+async function processBatch(filePaths, basePath, callbacks, batchId) {
   const { onFileProcessed, onFileMatched, onFileError, shouldCancel } = callbacks;
   const totalFiles = filePaths.length;
   const seenInBatch = new Map();
@@ -149,7 +158,7 @@ export async function processAudioFilesIncremental(filePaths, basePath, callback
       }
       hasLookedUp = true;
 
-      onFileProcessed(await lookupAudioMetadata(file), i, totalFiles);
+      onFileProcessed(await lookupAudioMetadata(file, batchId), i, totalFiles);
     } catch (error) {
       if (onFileError) {
         onFileError(error, filePath, i, totalFiles);

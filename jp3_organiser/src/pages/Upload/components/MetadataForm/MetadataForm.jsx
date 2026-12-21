@@ -114,15 +114,32 @@ export default function MetadataForm({
   disableFilenameSuggestions = false,
 }) {
   // Get library data from context
-  const { library } = useLibraryContext();
+  const { library, libraryPath, genreCatalog } = useLibraryContext();
 
   const [formData, setFormData] = useState({
     title: '',
     artist: '',
     album: '',
     year: '',
+    genre: '',
   });
   const [errors, setErrors] = useState({});
+  const { options: genreOptions, error: genreError, addGenre } = genreCatalog;
+  const [genreDraft, setGenreDraft] = useState(null);
+  const unavailableGenre = Boolean(formData.genre && genreOptions &&
+    !genreOptions.some(option => option.id === formData.genre));
+
+  const handleAddGenre = async () => {
+    if (!genreDraft?.label.trim() || genreDraft.saving) return;
+    setGenreDraft({ ...genreDraft, saving: true, error: null });
+    try {
+      const id = await addGenre(genreDraft.label);
+      setFormData(previous => ({ ...previous, genre: id }));
+      setGenreDraft(null);
+    } catch (error) {
+      setGenreDraft({ ...genreDraft, saving: false, error: String(error) });
+    }
+  };
 
   // Extract library entries for suggestions
   const libraryData = useMemo(() => {
@@ -137,6 +154,7 @@ export default function MetadataForm({
         artist: file.metadata.artist || '',
         album: file.metadata.album || '',
         year: file.metadata.year?.toString() || '',
+        genre: file.metadata.genre || '',
       });
     }
   }, [file]);
@@ -183,7 +201,7 @@ export default function MetadataForm({
   const handleSubmit = (e) => {
     e.preventDefault();
     
-    if (!validate()) return;
+    if (genreDraft?.saving || unavailableGenre || !validate()) return;
 
     // Trim whitespace and parse year
     const cleanedData = {
@@ -191,6 +209,7 @@ export default function MetadataForm({
       artist: formData.artist.trim(),
       album: formData.album.trim(),
       year: formData.year.trim() ? parseInt(formData.year.trim(), 10) : null,
+      ...(genreOptions ? { genre: formData.genre || null } : {}),
     };
 
     onSave(file.trackingId, cleanedData);
@@ -306,8 +325,61 @@ export default function MetadataForm({
           )}
         </div>
 
+        <div className={styles.field}>
+          <label htmlFor={`genre-${file?.trackingId}`} className={styles.label}>
+            Genre <span className={styles.optional}>(optional)</span>
+          </label>
+          <div className={styles.genrePicker}>
+            <select
+              id={`genre-${file?.trackingId}`}
+              name="genre"
+              className={styles.input}
+              value={formData.genre}
+              disabled={!genreOptions || genreDraft?.saving}
+              onChange={handleChange}
+            >
+              <option value="">{genreOptions ? 'None' : genreError ? 'Genres unavailable' : 'Loading genres'}</option>
+              {unavailableGenre && <option value={formData.genre} disabled>Genre unavailable</option>}
+              {genreOptions?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+            </select>
+            {genreOptions && libraryPath && !genreDraft && (
+              <button type="button" className={styles.cancelButton} onClick={() => setGenreDraft({ label: '' })}>
+                Add genre
+              </button>
+            )}
+          </div>
+          {unavailableGenre && <span role="alert" className={styles.errorText}>Choose another genre or select None.</span>}
+          {genreDraft && (
+            <>
+              <input
+                aria-label="New genre name"
+                placeholder="New genre name"
+                className={styles.input}
+                value={genreDraft.label}
+                disabled={genreDraft.saving}
+                onChange={event => setGenreDraft({ label: event.target.value })}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    handleAddGenre();
+                  }
+                }}
+              />
+              {genreDraft.error && <span role="alert" className={styles.errorText}>{genreDraft.error}</span>}
+              <div className={styles.actions}>
+                <button type="button" className={styles.saveButton} disabled={!genreDraft.label.trim() || genreDraft.saving} onClick={handleAddGenre}>
+                  {genreDraft.saving ? 'Adding genre…' : 'Add to library genres'}
+                </button>
+                <button type="button" className={styles.cancelButton} disabled={genreDraft.saving} onClick={() => setGenreDraft(null)}>
+                  Cancel new genre
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
         <div className={styles.actions}>
-          <button type="submit" className={styles.saveButton}>
+          <button type="submit" className={styles.saveButton} disabled={genreDraft?.saving || unavailableGenre}>
             Save
           </button>
           {onSkip && (

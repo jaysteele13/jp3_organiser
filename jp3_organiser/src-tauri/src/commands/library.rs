@@ -9,6 +9,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::services::fingerprint_store::{self, FingerprintEntry};
+use crate::services::genre_store;
+use crate::genre_catalog::{built_in_options, GenreOption};
 use crate::models::{
     song_flags, AlbumEntry, ArtistEntry, AudioMetadata, LibraryHeader, LibraryInfo, ParsedAlbum,
     ParsedArtist, ParsedLibrary, ParsedSong, SaveToLibraryResult, SongEntry, StringTable,
@@ -24,6 +26,27 @@ const ASSETS_DIR: &str = "assets";
 const ALBUMS_DIR: &str = "albums";
 const ARTISTS_DIR: &str = "artists";
 const LIBRARY_BIN: &str = "library.bin";
+
+#[tauri::command]
+pub fn get_genre_catalog(base_path: Option<String>) -> Result<Vec<GenreOption>, String> {
+    let mut options = built_in_options();
+    if let Some(base_path) = base_path {
+        options.extend(genre_store::load_custom(&metadata_dir(&base_path))?
+            .into_iter().map(|(id, label)| GenreOption { id, label }));
+    }
+    options.sort_by_cached_key(|option| option.label.to_lowercase());
+    Ok(options)
+}
+
+#[tauri::command]
+pub fn add_custom_genre(base_path: String, label: String) -> Result<String, String> {
+    genre_store::add_custom(&metadata_dir(&base_path), &label)
+}
+
+#[tauri::command]
+pub fn remove_custom_genre(base_path: String, id: String) -> Result<(), String> {
+    genre_store::remove_custom(&metadata_dir(&base_path), &id)
+}
 
 /// Initialize the JP3 library directory structure.
 ///
@@ -312,6 +335,7 @@ pub fn save_to_library(
     base_path: String,
     files: Vec<FileToSave>,
 ) -> Result<SaveToLibraryResult, String> {
+    let _genre_write = genre_store::lock_writes()?;
     let base = Path::new(&base_path);
     let jp3_path = base.join(JP3_DIR);
     let music_path = jp3_path.join(MUSIC_DIR);
@@ -367,6 +391,13 @@ pub fn save_to_library(
     let (mut current_bucket, mut last_file_number) = get_current_bucket(&music_path)?;
 
     let mut fingerprints = fingerprint_store::load(&metadata_path);
+    let mut genres = genre_store::load(&metadata_path)?;
+    let mut genres_changed = false;
+    let mut copied_paths = Vec::new();
+    let custom_genres = genre_store::load_custom(&metadata_path)?;
+    for file in &files {
+        genre_store::validate(file.metadata.genre.as_ref().and_then(|genre| genre.as_deref()), &custom_genres)?;
+    }
 
     let mut files_saved = 0u32;
     let mut duplicates_skipped = 0u32;
@@ -468,6 +499,8 @@ pub fn save_to_library(
                 std::io::copy(&mut src, &mut dest)
             })
             .map_err(|e| format!("Failed to copy to {}: {}", relative_path, e))?;
+        copied_paths.push(dest_path);
+        genres_changed |= genre_store::set(&mut genres, &relative_path, metadata.genre.as_ref().and_then(|genre| genre.as_deref()));
 
         // Audio paths get reused after deletes, so always replace this path's old entry
         match file_to_save.fingerprint.filter(|f| !f.is_empty()) {
@@ -503,6 +536,17 @@ pub fn save_to_library(
         saved_album_ids.push(album_id);
         last_file_number += 1;
         files_saved += 1;
+    }
+
+    if genres_changed {
+        if let Err(error) = genre_store::save(&metadata_path, &genres) {
+            for path in copied_paths {
+                if let Err(cleanup_error) = fs::remove_file(path) {
+                    log::warn!("Failed to roll back copied audio: {cleanup_error}");
+                }
+            }
+            return Err(error);
+        }
     }
 
     // Build library.bin
@@ -569,6 +613,7 @@ pub fn delete_songs(
     base_path: String,
     song_ids: Vec<u32>,
 ) -> Result<crate::models::DeleteSongsResult, String> {
+    let _genre_write = genre_store::lock_writes()?;
     let base = Path::new(&base_path);
     let jp3_path = base.join(JP3_DIR);
     let metadata_path = jp3_path.join(METADATA_DIR);
@@ -608,6 +653,8 @@ pub fn delete_songs(
     let mut songs_deleted = 0u32;
     let mut not_found = Vec::new();
     let mut files_deleted = 0u32;
+    let mut genres = genre_store::load(&metadata_path)?;
+    let mut genres_changed = false;
 
     for &song_id in &song_ids {
         if song_id >= header.song_count {
@@ -634,6 +681,7 @@ pub fn delete_songs(
 
         // Get the audio file path from string table
         if let Some(audio_path_str) = strings.get(path_string_id as usize) {
+            genres_changed |= genre_store::set(&mut genres, audio_path_str, None);
             let audio_file_path = music_path.join(audio_path_str);
             if audio_file_path.exists() {
                 if fs::remove_file(&audio_file_path).is_ok() {
@@ -651,6 +699,10 @@ pub fn delete_songs(
             .map_err(|e| format!("Failed to mark song {} as deleted: {}", song_id, e))?;
 
         songs_deleted += 1;
+    }
+
+    if genres_changed {
+        genre_store::save(&metadata_path, &genres)?;
     }
 
     // Ensure changes are flushed to disk
@@ -745,6 +797,7 @@ pub fn edit_song_metadata(
     song_id: u32,
     new_metadata: AudioMetadata,
 ) -> Result<crate::models::EditSongResult, String> {
+    let _genre_write = genre_store::lock_writes()?;
     let base = Path::new(&base_path);
     let jp3_path = base.join(JP3_DIR);
     let metadata_path = jp3_path.join(METADATA_DIR);
@@ -801,29 +854,6 @@ pub fn edit_song_metadata(
             .map_err(|_| "Failed to read duration_sec")?,
     );
 
-    // Now soft-delete the old song WITHOUT deleting the audio file
-    // We do this by directly marking the flags byte as DELETED
-    {
-        let mut write_file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&library_bin_path)
-            .map_err(|e| format!("Failed to open library.bin for writing: {}", e))?;
-
-        let flags_offset = song_offset as u64 + 20;
-        write_file
-            .seek(SeekFrom::Start(flags_offset))
-            .map_err(|e| format!("Failed to seek to song {}: {}", song_id, e))?;
-
-        write_file
-            .write_all(&[song_flags::DELETED])
-            .map_err(|e| format!("Failed to mark song {} as deleted: {}", song_id, e))?;
-
-        write_file
-            .sync_all()
-            .map_err(|e| format!("Failed to sync changes: {}", e))?;
-    }
-
     // Load existing library data for the append
     let existing = load_existing_library_data(&library_bin_path)?
         .ok_or("Failed to load existing library data")?;
@@ -832,6 +862,7 @@ pub fn edit_song_metadata(
     let mut artists = existing.artists;
     let mut albums = existing.albums;
     let mut songs = existing.songs;
+    songs[song_id as usize].flags |= song_flags::DELETED;
     let mut artist_map = existing.artist_map;
     let mut album_map = existing.album_map;
 
@@ -886,6 +917,15 @@ pub fn edit_song_metadata(
         new_metadata.track_number.unwrap_or(0) as u16,
         duration,
     ));
+
+    if let Some(genre) = new_metadata.genre.as_ref() {
+        let custom_genres = genre_store::load_custom(&metadata_path)?;
+        genre_store::validate(genre.as_deref(), &custom_genres)?;
+        let mut genres = genre_store::load(&metadata_path)?;
+        if genre_store::set(&mut genres, &old_path, genre.as_deref()) {
+            genre_store::save(&metadata_path, &genres)?;
+        }
+    }
 
     // Rebuild and write library.bin
     write_library_bin(&library_bin_path, &string_table, &artists, &albums, &songs)?;
@@ -1844,6 +1884,7 @@ pub fn load_library(base_path: String) -> Result<ParsedLibrary, String> {
         .collect();
 
     // Build parsed songs with resolved names (skip deleted entries)
+    let genres = genre_store::load(&metadata_path)?;
     let songs: Vec<ParsedSong> = raw_songs
         .iter()
         .enumerate()
@@ -1858,6 +1899,7 @@ pub fn load_library(base_path: String) -> Result<ParsedLibrary, String> {
                 .map(|al| al.name.clone())
                 .unwrap_or_else(|| "Unknown".to_string());
             let year = album.map(|al| al.year).unwrap_or(0);
+            let path = strings.get(s.path_string_id as usize).cloned().unwrap_or_default();
             ParsedSong {
                 id: i as u32,
                 title: strings
@@ -1869,10 +1911,8 @@ pub fn load_library(base_path: String) -> Result<ParsedLibrary, String> {
                 album_id: s.album_id,
                 album_name,
                 year,
-                path: strings
-                    .get(s.path_string_id as usize)
-                    .cloned()
-                    .unwrap_or_else(|| "".to_string()),
+                genre: genres.get(&path).cloned(),
+                path,
                 track_number: s.track_number,
                 duration_sec: s.duration_sec,
             }

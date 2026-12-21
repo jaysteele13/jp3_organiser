@@ -22,6 +22,121 @@ use jp3_organiser_lib::commands::playlist::{
 };
 use jp3_organiser_lib::models::{AudioMetadata, DuplicateKind};
 
+#[test]
+fn custom_genre_is_reusable_only_in_its_library() {
+    use jp3_organiser_lib::commands::library::{add_custom_genre, get_genre_catalog};
+
+    let (temp, base) = setup_test_library();
+    let (_other_temp, other_base) = setup_test_library();
+    assert!(add_custom_genre(base.clone(), "   ".into()).is_err());
+    assert_eq!(add_custom_genre(base.clone(), "ALT_ROCK".into()).unwrap(), "alternative-rock");
+    let genre = add_custom_genre(base.clone(), "  Dream Pop  ".into()).unwrap();
+    assert_eq!(add_custom_genre(base.clone(), "dream_pop".into()).unwrap(), genre);
+
+    let catalog = serde_json::to_value(get_genre_catalog(Some(base.clone())).unwrap()).unwrap();
+    let matches: Vec<_> = catalog.as_array().unwrap().iter().filter(|option| option["id"] == genre).collect();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0]["label"], "Dream Pop");
+
+    let source = create_dummy_audio_file(&temp, "dream.mp3");
+    let upload = || {
+        let mut file = create_file_to_save(source.clone(), "Dream", "Artist", "Album", 2020, 1);
+        file.metadata.genre = Some(Some(genre.clone()));
+        vec![file]
+    };
+    assert!(save_to_library(other_base, upload()).unwrap_err().contains("Unknown genre ID"));
+    save_to_library(base.clone(), upload()).unwrap();
+    assert_eq!(load_library(base).unwrap().songs[0].genre.as_deref(), Some(genre.as_str()));
+}
+
+#[test]
+fn remove_custom_genre_preserves_built_in_and_assigned_genres() {
+    use jp3_organiser_lib::commands::library::{add_custom_genre, get_genre_catalog, remove_custom_genre};
+
+    let (temp, base) = setup_test_library();
+    let assigned = add_custom_genre(base.clone(), "Dream Pop".into()).unwrap();
+    let typo = add_custom_genre(base.clone(), "Drem Pop".into()).unwrap();
+    let source = create_dummy_audio_file(&temp, "dream.mp3");
+    let mut file = create_file_to_save(source, "Dream", "Artist", "Album", 2020, 1);
+    file.metadata.genre = Some(Some(assigned.clone()));
+    save_to_library(base.clone(), vec![file]).unwrap();
+
+    assert!(remove_custom_genre(base.clone(), "pop".into()).is_err());
+    assert!(remove_custom_genre(base.clone(), assigned.clone()).unwrap_err().contains("Reassign"));
+    remove_custom_genre(base.clone(), typo.clone()).unwrap();
+
+    let catalog = serde_json::to_value(get_genre_catalog(Some(base.clone())).unwrap()).unwrap();
+    let options = catalog.as_array().unwrap();
+    assert!(!options.iter().any(|option| option["id"] == typo));
+    assert!(options.iter().any(|option| option["id"] == "pop"));
+    assert!(options.iter().any(|option| option["id"] == assigned));
+    assert_eq!(load_library(base).unwrap().songs[0].genre.as_deref(), Some(assigned.as_str()));
+}
+
+#[test]
+fn song_genre_survives_edit_and_compaction_until_explicitly_cleared() {
+    let (temp, base) = setup_test_library();
+    let path = create_dummy_audio_file(&temp, "genre.mp3");
+    let mut upload = create_file_to_save(path, "Song", "Artist", "Album", 2020, 1);
+    let mut edit = serde_json::to_value(&upload.metadata).unwrap();
+    edit.as_object_mut().unwrap().remove("genre");
+    let mut metadata = edit.clone();
+    metadata["genre"] = "alternative-rock".into();
+    upload.metadata = serde_json::from_value(metadata).unwrap();
+    save_to_library(base.clone(), vec![upload]).unwrap();
+    let loaded = serde_json::to_value(load_library(base.clone()).unwrap()).unwrap();
+    assert_eq!(loaded["songs"][0]["genre"], "alternative-rock");
+
+    edit_song_metadata(base.clone(), 0, serde_json::from_value(edit.clone()).unwrap()).unwrap();
+    compact_library(base.clone()).unwrap();
+    let loaded = serde_json::to_value(load_library(base.clone()).unwrap()).unwrap();
+    assert_eq!(loaded["songs"][0]["genre"], "alternative-rock");
+
+    edit["genre"] = serde_json::Value::Null;
+    edit_song_metadata(base.clone(), 0, serde_json::from_value(edit).unwrap()).unwrap();
+    let loaded = serde_json::to_value(load_library(base).unwrap()).unwrap();
+    assert!(loaded["songs"][0].as_object().unwrap().contains_key("genre"));
+    assert!(loaded["songs"][0]["genre"].is_null());
+}
+
+#[test]
+fn song_genre_saved_through_playlist_does_not_transfer_to_reused_path() {
+    let (temp, base) = setup_test_library();
+    let source = create_dummy_audio_file(&temp, "playlist.mp3");
+    let mut upload = create_file_to_save(source, "First", "Artist", "Album", 2020, 1);
+    upload.metadata.genre = Some(Some("jazz".into()));
+    save_to_playlist(base.clone(), "Test".into(), vec![FileToSaveWithPlaylist {
+        source_path: upload.source_path, metadata: upload.metadata, fingerprint: None,
+    }], None).unwrap();
+    let previous = load_library(base.clone()).unwrap().songs.remove(0);
+    assert_eq!(previous.genre.as_deref(), Some("jazz"));
+    delete_songs(base.clone(), vec![previous.id]).unwrap();
+    let source = create_dummy_audio_file(&temp, "replacement.mp3");
+    save_to_library(base.clone(), vec![create_file_to_save(source, "Replacement", "Artist", "Album", 2020, 1)]).unwrap();
+    let replacement = load_library(base).unwrap().songs.remove(0);
+    assert_eq!(replacement.path, previous.path);
+    assert_eq!(replacement.genre, None);
+}
+
+#[test]
+fn song_genre_save_error_leaves_upload_retryable() {
+    let (temp, base) = setup_test_library();
+    let source = create_dummy_audio_file(&temp, "retry.mp3");
+    let sidecar = temp.path().join("jp3/metadata/genres.json");
+    std::fs::create_dir(&sidecar).unwrap();
+    let upload = || {
+        let mut file = create_file_to_save(source.clone(), "Retry", "Artist", "Album", 2020, 1);
+        file.metadata.genre = Some(Some("rock".into()));
+        vec![file]
+    };
+    assert!(save_to_library(base.clone(), upload()).unwrap_err().contains("song genres"));
+    std::fs::remove_dir(sidecar).unwrap();
+    assert_eq!(save_to_library(base.clone(), upload()).unwrap().files_saved, 1);
+    let songs = load_library(base).unwrap().songs;
+    assert_eq!(songs.len(), 1);
+    assert_eq!(songs[0].genre.as_deref(), Some("rock"));
+}
+
 /// Helper to create a test environment with initialized library.
 fn setup_test_library() -> (tempfile::TempDir, String) {
     let temp_dir = tempfile::TempDir::new().unwrap();
@@ -57,6 +172,7 @@ fn create_file_to_save(
             duration_secs: Some(180),
             release_mbid: None,
             artist_mbid: None,
+            genre: None,
         },
         fingerprint: None,
     }
@@ -404,6 +520,7 @@ fn test_edit_song_metadata() {
         duration_secs: Some(180),
         release_mbid: None,
         artist_mbid: None,
+        genre: None,
     };
 
     let edit_result = edit_song_metadata(base_path.clone(), 0, new_metadata).unwrap();
@@ -533,6 +650,7 @@ fn test_edit_song_remaps_playlist_ids() {
         duration_secs: Some(180),
         release_mbid: None,
         artist_mbid: None,
+        genre: None,
     };
 
     let edit_result = edit_song_metadata(base_path.clone(), 1, new_metadata).unwrap();
@@ -603,6 +721,7 @@ fn test_edit_song_no_playlists_affected() {
         duration_secs: Some(180),
         release_mbid: None,
         artist_mbid: None,
+        genre: None,
     };
 
     let edit_result = edit_song_metadata(base_path, 1, new_metadata).unwrap();
@@ -662,6 +781,7 @@ fn test_edit_then_compact_preserves_audio_file() {
         duration_secs: Some(180),
         release_mbid: None,
         artist_mbid: None,
+        genre: None,
     };
     let edit_result = edit_song_metadata(base_path.clone(), 0, new_metadata).unwrap();
     assert!(edit_result.album_created, "Should create new album");
