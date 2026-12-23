@@ -75,3 +75,17 @@
   color: var(--on-secondary);
   background-color: var(--secondary);
 }
+
+/* Help lines are read-only, so they do not highlight */
+.values li.help {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  cursor: default;
+  color: inherit;
+  background: none;
+}
+
+.help span {
+  color: color-mix(in srgb, var(--sketch-text) 60%, transparent);
+}

@@ -86,7 +86,39 @@ function suggestFrom(names, input) {
 }
 
 /** Suggest a command, e.g. "l" -> "library". */
-export const suggestCommand = (input) => suggestFrom([...Object.keys(COMMANDS), PLAYLIST_COMMAND], input);
+export const suggestCommand = (input) => suggestFrom([...Object.keys(COMMANDS), PLAYLIST_COMMAND, HELP_COMMAND], input);
+
+// "help" + Enter lists everything the bar understands
+export const HELP_COMMAND = 'help';
+
+const COMMAND_HELP = {
+  library: 'search your library',
+  player: 'search in the player',
+};
+
+const SHORTCUT_HELP = [
+  { text: 'Tab', description: 'complete a command, key or name' },
+  { text: 'Shift+Tab', description: 'swap library and player' },
+  { text: '|', description: 'new line for show=' },
+  { text: '↑ / ↓', description: 'move through names or past searches' },
+  { text: 'Enter', description: 'run and close' },
+  { text: 'Esc', description: 'close' },
+];
+
+/**
+ * Every line of the help list, built from the command, filter and show lists.
+ * @returns {{ text: string, description: string }[]}
+ */
+export function helpEntries() {
+  return [
+    ...Object.keys(COMMANDS).map((name) => ({ text: `${name} <search>`, description: COMMAND_HELP[name] ?? `open ${COMMANDS[name]}` })),
+    { text: `${PLAYLIST_COMMAND} <name>`, description: 'edit a playlist' },
+    ...Object.keys(FILTER_KEYS).map((key) => ({ text: `${key}=<text>`, description: `only songs whose ${key} matches` })),
+    { text: 'artist=queen and acdc', description: 'match either value' },
+    ...Object.keys(SHOW_TABS).map((name) => ({ text: `| show=${name}`, description: `open the ${SHOW_TABS[name]} tab` })),
+    ...SHORTCUT_HELP,
+  ];
+}
 
 // "playlist <name>" opens that playlist's edit page. It is not in COMMANDS because it is not a page of filtered songs.
 export const PLAYLIST_COMMAND = 'playlist';

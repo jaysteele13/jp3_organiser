@@ -13,7 +13,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useKeyboardShortcut } from '../../hooks/useKeyboardShortcut';
 import { useCommandBar } from '../../hooks/useCommandBar';
-import { EDIT_COMMAND_EVENT, formatCommand } from '../../utils/commandParser';
+import { EDIT_COMMAND_EVENT, formatCommand, helpEntries } from '../../utils/commandParser';
 import { TABS } from '../../utils/enums';
 import styles from './CommandBar.module.css';
 
@@ -42,7 +42,7 @@ export default function CommandBar() {
 }
 
 function CommandBarPanel({ initialInput, onClose }) {
-  const { input, error, completion, values, highlight, pick, handleChange, handleKeyDown } = useCommandBar(onClose, initialInput);
+  const { input, error, completion, values, highlight, showHelp, pick, handleChange, handleKeyDown } = useCommandBar(onClose, initialInput);
 
   return (
     <div className={styles.bar}>
@@ -87,6 +87,18 @@ function CommandBarPanel({ initialInput, onClose }) {
               }}
             >
               {name}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {showHelp && (
+        // preventDefault keeps focus in the input, so clicking a line does not close the bar
+        <ul className={styles.values} aria-label="Command bar help" onMouseDown={(e) => e.preventDefault()}>
+          {helpEntries().map(({ text, description }) => (
+            <li key={text} className={styles.help}>
+              <code>{text}</code>
+              <span>{description}</span>
             </li>
           ))}
         </ul>

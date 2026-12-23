@@ -6,8 +6,8 @@ import { useCommandHistory } from './useCommandHistory';
 import { getCachedLibrary } from './libraryCache';
 import { listPlaylists } from '../services/libraryService';
 import {
-  lastTerm, matchPlaylists, parseCommand, pickValue, PLAYLIST_COMMAND, playlistQuery, suggestCommand, suggestKey,
-  suggestPipeKey, suggestShow, suggestValues, switchCommand,
+  HELP_COMMAND, lastTerm, matchPlaylists, parseCommand, pickValue, PLAYLIST_COMMAND, playlistQuery, suggestCommand,
+  suggestKey, suggestPipeKey, suggestShow, suggestValues, switchCommand,
 } from '../utils/commandParser';
 
 /**
@@ -18,6 +18,7 @@ import {
  * - Shift+Tab swaps the command (library <-> player), keeping the query
  * - "|" starts a new line for extra instructions: "show=artist" or "show=album" picks the tab
  * - "playlist <name>" lists matching playlists; Enter opens the highlighted one's edit page
+ * - "help" + Enter lists every command, key and shortcut until you type again
  * - Up / Down move through the name list, or through past searches when there is no list
  * - Enter saves the search and closes; Esc closes
  */
@@ -29,6 +30,7 @@ export function useCommandBar(onClose, initialInput = '') {
   const [input, setInput] = useState(initialInput);
   const [error, setError] = useState('');
   const [highlight, setHighlight] = useState(0);
+  const [showHelp, setShowHelp] = useState(false);
 
   // Playlist names for "playlist <name>", read fresh each time the bar opens
   const [playlists, setPlaylists] = useState([]);
@@ -58,6 +60,7 @@ export function useCommandBar(onClose, initialInput = '') {
     setInput(next);
     setError('');
     setHighlight(0);
+    setShowHelp(false);
   };
 
   // Open the command's page with its songs filtered. Returns false for an unknown command.
@@ -101,7 +104,8 @@ export function useCommandBar(onClose, initialInput = '') {
     if (key === 'Escape') onClose();
     if (key === 'Enter') {
       e.preventDefault(); // Enter never adds a line; "|" does
-      if (isPlaylist) openPlaylist();
+      if (input.trim().toLowerCase() === HELP_COMMAND) setShowHelp(true);
+      else if (isPlaylist) openPlaylist();
       else values.length ? pick(values[highlight]) : run();
     }
     if (key === '|' && !isCommand && !isPlaylist) {
@@ -128,5 +132,5 @@ export function useCommandBar(onClose, initialInput = '') {
 
   const handleChange = (e) => update(e.target.value);
 
-  return { input, error, completion, values, highlight, pick, handleChange, handleKeyDown };
+  return { input, error, completion, values, highlight, showHelp, pick, handleChange, handleKeyDown };
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  formatCommand, lastTerm, matchPlaylists, parseCommand, pickValue, playlistQuery, suggestCommand, suggestKey, suggestShow,
-  suggestValues, switchCommand,
+  COMMANDS, formatCommand, helpEntries, lastTerm, matchPlaylists, parseCommand, pickValue, playlistQuery, suggestCommand,
+  suggestKey, suggestShow, suggestValues, switchCommand,
 } from './commandParser';
+import { FILTER_KEYS } from './songFilter';
 
 const songs = [
   { title: 'drivers license', artistName: 'Olivia Rodrigo', albumName: 'SOUR', year: 2021 },
@@ -134,5 +135,26 @@ describe('commandParser', () => {
     expect(suggestValues(tagged, 'playlist=')).toEqual(['Chill Mix', 'Gym']);
     expect(suggestValues(tagged, 'artist=coldplay playlist=')).toEqual(['Gym']);
     expect(suggestKey('p')).toBe('playlist');
+  });
+
+  it('lists every command, filter key and show option in the help', () => {
+    const texts = helpEntries().map((entry) => entry.text);
+    for (const name of Object.keys(COMMANDS)) expect(texts).toContain(`${name} <search>`);
+    expect(texts).toContain('playlist <name>');
+    for (const key of Object.keys(FILTER_KEYS)) expect(texts).toContain(`${key}=<text>`);
+    for (const name of ['song', 'album', 'artist', 'playlist']) expect(texts).toContain(`| show=${name}`);
+  });
+
+  it('lists the keyboard shortcuts in the help', () => {
+    const texts = helpEntries().map((entry) => entry.text);
+    expect(texts).toEqual(expect.arrayContaining(['Tab', 'Shift+Tab', '|', '↑ / ↓', 'Enter', 'Esc']));
+  });
+
+  it('gives every help line a description', () => {
+    for (const entry of helpEntries()) expect(entry.description).toBeTruthy();
+  });
+
+  it('completes "help" from its first letter', () => {
+    expect(suggestCommand('h')).toBe('help');
   });
 });
