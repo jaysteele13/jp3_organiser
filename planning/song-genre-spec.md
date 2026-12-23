@@ -20,13 +20,7 @@ In **Settings > Genres > Custom genres**, remove an unused custom genre from the
 
 ## Review New Genres
 
-Provide an opt-in, read-only report over a representative sample of MusicBrainz responses collected during normal lookups. List unmatched tags with positive vote counts, group spelling variants by the same normalization rules, and count distinct matched recordings rather than requests. Show the original spellings and highest vote count as review evidence. Frequency and votes help prioritize review; they never approve a category.
-
-For each candidate, a maintainer can add an alias for an existing genre, add a new stable ID and display label for a meaningfully distinct genre, or leave it out. Approved additions to automatic matching change the Rust catalog and its fixtures; the next release makes them available to both pickers and future uploads. Saved songs are not changed automatically. Genre Suggestions does not promote tags into the manual picker.
-
-Maintainer workflow: enable collection in Settings, upload a representative sample, and review the reported spellings and matched-recording counts. Add an equivalent normalized alias or a distinct ID and label to [the Rust catalog](../jp3_organiser/src-tauri/src/genre_catalog.rs), update the catalog's normalization tests, and run `cargo test --manifest-path jp3_organiser/src-tauri/Cargo.toml --lib genre`. Leave uncertain candidates out of the catalog.
-
-In **Settings > Genre Suggestions**, show the local review candidates with a **Hide suggestion** action and a list of hidden suggestions with a **Restore** action. Leaving a candidate alone does not hide it. Hiding explicitly saves its normalized tag in local app settings, so spelling variants stay hidden from future review reports across restarts. Restoring removes that dismissal; the candidate can appear again if it is still uncatalogued and present in the report data. Neither action changes saved songs, the catalog, or which catalogued genres can be suggested during upload. Clearing a suggestion on one song does not add a dismissal.
+Removed. The in-app Genre Suggestions report (sampling unmatched MusicBrainz tags) was dropped because the tags were mostly not genres and it added no value for everyday use. To grow automatic matching, add an alias or a new ID and label to [the Rust catalog](../jp3_organiser/src-tauri/src/genre_catalog.rs), update its normalization tests, and run `cargo test --manifest-path jp3_organiser/src-tauri/Cargo.toml --lib genre`.
 
 ## Storage And Compatibility
 
