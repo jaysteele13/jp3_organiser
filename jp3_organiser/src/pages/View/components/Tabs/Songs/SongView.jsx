@@ -17,16 +17,20 @@ import { useState, useCallback, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SongTable, ActionMenu, AddToPlaylistModal, FilterBar, QueryFilterBar } from '../../../../../components';
 import { useMultiSelect, useTextFilter } from '../../../../../hooks';
+import { useGenreCatalog } from '../../../../../hooks/useGenreCatalog';
 import { TABS } from '../../../../../utils/enums';
 import { filterSongsByText } from '../../../../../utils/songFilter';
+import { DEFAULT_COLUMNS, normalizeColumns } from '../../../../../utils/songColumns';
 import { load } from '@tauri-apps/plugin-store';
 import { getCachedViewData } from '../../../utils/viewDataCache';
+import ColumnPicker from './ColumnPicker';
 import styles from './SongView.module.css';
 
 const STORE_NAME = 'songview.json';
 const SORT_KEY = 'songSortIndex';
 const PAGE_SIZE_KEY = 'songPageSize';
 const PAGE_KEY = 'songPage';
+const COLUMNS_KEY = 'columns';
 
 const SORT_OPTIONS = [
   { field: 'id', direction: 'asc', label: 'Oldest' },
@@ -42,6 +46,7 @@ let cachedPreferences = {
   sortIndex: 0,
   pageSize: DEFAULT_PAGE_SIZE,
   page: 1,
+  columns: DEFAULT_COLUMNS,
 };
 
 async function getStoredPreferences() {
@@ -50,16 +55,18 @@ async function getStoredPreferences() {
     const sortIndex = await store.get(SORT_KEY);
     const pageSize = await store.get(PAGE_SIZE_KEY);
     const page = await store.get(PAGE_KEY);
+    const columns = await store.get(COLUMNS_KEY);
     const nextPreferences = {
       sortIndex: typeof sortIndex === 'number' ? sortIndex : 0,
       pageSize: typeof pageSize === 'number' && PAGE_SIZE_OPTIONS.includes(pageSize) ? pageSize : DEFAULT_PAGE_SIZE,
       page: typeof page === 'number' && page > 0 ? page : 1,
+      columns: normalizeColumns(columns),
     };
   cachedPreferences = nextPreferences;
   return nextPreferences;
   } catch (error) {
     console.error('Failed to load preferences:', error);
-    return { sortIndex: 0, pageSize: DEFAULT_PAGE_SIZE, page: 1 };
+    return { sortIndex: 0, pageSize: DEFAULT_PAGE_SIZE, page: 1, columns: DEFAULT_COLUMNS };
   }
 }
 
@@ -93,9 +100,20 @@ async function setStoredPage(page) {
   }
 }
 
-export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditSong, onMoveSongs, songFilter, onClearFilter }) {
+async function setStoredColumns(columns) {
+  cachedPreferences = { ...cachedPreferences, columns };
+  try {
+    const store = await load(STORE_NAME, { autoSave: true });
+    await store.set(COLUMNS_KEY, columns);
+  } catch (error) {
+    console.error('Failed to save column preference:', error);
+  }
+}
+
+export default function SongView({ library, libraryPath, onDeleteSong, onDeleteSongs, onEditSong, onMoveSongs, songFilter, onClearFilter }) {
   const navigate = useNavigate();
   const [textFilter] = useTextFilter();
+  const { options: genreOptions } = useGenreCatalog(libraryPath);
 
   // Select mode toggle state
   const [isSelectMode, setIsSelectMode] = useState(false);
@@ -107,15 +125,31 @@ export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditS
   const [sortIndex, setSortIndex] = useState(cachedPreferences.sortIndex);
   const [pageSize, setPageSize] = useState(cachedPreferences.pageSize);
   const [currentPage, setCurrentPage] = useState(cachedPreferences.page);
+  const [columns, setColumns] = useState(cachedPreferences.columns);
 
   // Load saved preferences on mount and keep the last-used values available immediately
   useEffect(() => {
-    getStoredPreferences().then(({ sortIndex: savedSort, pageSize: savedPageSize, page: savedPage }) => {
+    getStoredPreferences().then(({ sortIndex: savedSort, pageSize: savedPageSize, page: savedPage, columns: savedColumns }) => {
       setSortIndex(savedSort);
       setPageSize(savedPageSize);
       setCurrentPage(savedPage);
+      setColumns(savedColumns);
     });
   }, []);
+
+  const handleToggleColumn = useCallback((column) => {
+    setColumns((prev) => {
+      const next = normalizeColumns(prev.includes(column) ? prev.filter((c) => c !== column) : [...prev, column]);
+      setStoredColumns(next);
+      return next;
+    });
+  }, []);
+
+  // Genre catalog may still be loading, so fall back to the raw ID
+  const genreLabel = useMemo(() => {
+    const labels = new Map(genreOptions?.map(({ id, label }) => [id, label]));
+    return (id) => labels.get(id) ?? id;
+  }, [genreOptions]);
 
   // Current sort option
   const currentSort = SORT_OPTIONS[sortIndex];
@@ -294,7 +328,7 @@ export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditS
             >
               Sort: {currentSort.label}
             </button>
-          
+            <ColumnPicker columns={columns} onToggle={handleToggleColumn} />
           </div>
         )}
      
@@ -333,7 +367,8 @@ export default function SongView({ library, onDeleteSong, onDeleteSongs, onEditS
       <SongTable
         songs={displaySongs}
         variant="table"
-        columns={['title', 'artist', 'album', 'path']}
+        columns={columns}
+        genreLabel={genreLabel}
         pageSize={pageSize}
         initialPage={currentPage}
         pageSizeOptions={PAGE_SIZE_OPTIONS}
