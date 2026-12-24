@@ -56,6 +56,7 @@ export default React.memo(function TabContent({
     return (
       <Component 
         library={library} 
+        libraryPath={libraryPath}
         onDeleteSong={onDeleteSong}
         onDeleteSongs={onDeleteSongs}
         onEditSong={onEditSong}

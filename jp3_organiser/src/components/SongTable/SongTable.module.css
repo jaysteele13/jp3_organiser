@@ -292,6 +292,25 @@
   font-weight: 600;
 }
 
+.thYear {
+  width: 60px;
+}
+
+.cellYear {
+  color: color-mix(in srgb, var(--sketch-text) 70%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+.thGenre {
+  width: 12%;
+}
+
+.cellGenre {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .thDuration {
   width: 80px;
   text-align: right;

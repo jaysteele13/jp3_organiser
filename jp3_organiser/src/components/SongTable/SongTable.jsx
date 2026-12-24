@@ -22,6 +22,8 @@ const COLUMN_LABELS = {
   title: 'Title',
   artist: 'Artist',
   album: 'Album',
+  year: 'Year',
+  genre: 'Genre',
   duration: 'Duration',
   path: 'Path',
 };
@@ -36,6 +38,7 @@ function SongTable({
   onPageChange,
   emptyMessage = 'No songs available',
   columns = DEFAULT_COLUMNS,
+  genreLabel,
   renderActions,
   onRowClick,
   onTitleClick,
@@ -120,6 +123,8 @@ function SongTable({
                 {columns.includes('title') && <th className={styles.thTitle}>{COLUMN_LABELS.title}</th>}
                 {columns.includes('artist') && <th className={styles.thArtist}>{COLUMN_LABELS.artist}</th>}
                 {columns.includes('album') && <th className={styles.thAlbum}>{COLUMN_LABELS.album}</th>}
+                {columns.includes('year') && <th className={styles.thYear}>{COLUMN_LABELS.year}</th>}
+                {columns.includes('genre') && <th className={styles.thGenre}>{COLUMN_LABELS.genre}</th>}
                 {columns.includes('duration') && (
                   <th className={styles.thDuration}>{COLUMN_LABELS.duration}</th>
                 )}
@@ -135,6 +140,7 @@ function SongTable({
                   index={getDisplayIndex(index)}
                   isHighlighted={highlightId === song.id}
                   columns={columns}
+                  genreLabel={genreLabel}
                   onRowClick={onRowClick}
                   onTitleClick={onTitleClick}
                   onArtistClick={onArtistClick}

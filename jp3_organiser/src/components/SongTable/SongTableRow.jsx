@@ -10,6 +10,7 @@
  * - index: Row index (for display number)
  * - isHighlighted: Whether this row should be highlighted
  * - columns: Array of column keys to display
+ * - genreLabel: Function mapping a genre ID to its label (used by the genre column)
  * - onRowClick: Optional click handler for the row
  * - onTitleClick: Optional callback when song title is clicked
  * - onArtistClick: Optional callback when artist name is clicked
@@ -29,6 +30,7 @@ function SongTableRow({
   index,
   isHighlighted = false,
   columns = ['title', 'artist', 'album', 'duration'],
+  genreLabel,
   onRowClick,
   onTitleClick,
   onArtistClick,
@@ -160,6 +162,16 @@ function SongTableRow({
         </td>
       )}
       
+      {columns.includes('year') && (
+        <td className={styles.cellYear}>{song.year || ''}</td>
+      )}
+
+      {columns.includes('genre') && (
+        <td className={styles.cellGenre}>
+          {song.genre ? (genreLabel?.(song.genre) ?? song.genre) : ''}
+        </td>
+      )}
+
       {columns.includes('duration') && (
         <td className={styles.cellDuration}>
           {formatDuration(song.durationSec)}
